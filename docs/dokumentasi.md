@@ -1,616 +1,551 @@
-> **STATUS: LEGACY / SUPERSEDED (2026-11-26).**
-> Dokumen ini dipertahankan sebagai arsip panduan operasional berbahasa Indonesia.
-> Dokumen kanonik yang sudah disinkronkan dengan kode aktual:
-> - `docs/PRD.md` — fitur, peran, alur UI/UX (termasuk form KTP & OCR.space)
-> - `docs/TECH_SPEC.md` — arsitektur & skema Supabase
-> - `docs/AUDIT_REPORT.md` — kondisi implementasi & daftar bug
->
-> Bagian di bawah ini belum memuat modul GCF, housekeeping, NSG, corporate, laporan DRR, shift logbook, serta fitur KTP + OCR.space.
+# Dokumentasi Operasional — NG Hotel Management (Hotel PMS)
 
-# Dokumentasi Komprehensif Hotel Property Management System (PMS)
+| Item | Nilai |
+| --- | --- |
+| Versi | 2.1 |
+| Tanggal | 2026-11-29 |
+| Commit acuan | `d26f113` (`main`) |
+| Audiens | Front desk, kasir, night auditor, admin properti, developer |
+| Dokumen terkait | `docs/PRD.md`, `docs/TECH_SPEC.md`, `docs/TECH_SPEC_SUPABASE.md`, `AGENTS.md` |
 
-Dokumen ini merupakan panduan komprehensif yang mengonsolidasikan spesifikasi teknis, arsitektur sistem, skema database, kontrak API RPC Supabase, serta panduan operasional pengguna (User Operational Manual) untuk **Hotel Property Management System (PMS)**.
+> Dokumen ini adalah panduan operasional **terkini**. Jika perilaku aplikasi berubah, perbarui dokumen ini bersama kode.
 
 ---
 
 ## Daftar Isi
 
-1. [Pendahuluan & Ringkasan Eksekutif](#1-pendahuluan--ringkasan-eksekutif)
-2. [Arsitektur & Spesifikasi Teknis](#2-arsitektur--spesifikasi-teknis)
-3. [Skema Database & Kamus Data](#3-skema-database--kamus-data)
-4. [Spesifikasi Kontrak Stored Procedure / API RPC Supabase](#4-spesifikasi-kontrak-stored-procedure--api-rpc-supabase)
-5. [Panduan Operasional Pengguna (User Manual)](#5-panduan-operasional-pengguna-user-manual)
-6. [Aturan Bisnis & Batasan Operasional](#6-aturan-bisnis--batasan-operasional)
-7. [Panduan Setup, Pengembangan Lokal & Deployment](#7-panduan-setup-pengembangan-lokal--deployment)
-8. [Panduan Identifikasi & Penyelesaian Masalah (Troubleshooting)](#8-panduan-identifikasi--penyelesaian-masalah-troubleshooting)
+1. [Ringkasan & Teknologi](#1-ringkasan--teknologi)
+2. [Arsitektur Singkat](#2-arsitektur-singkat)
+3. [Peta Navigasi & Peran](#3-peta-navigasi--peran)
+4. [Alur UX End-to-End](#4-alur-ux-end-to-end)
+5. [Panduan per Modul](#5-panduan-per-modul)
+6. [Aturan Bisnis & Batasan](#6-aturan-bisnis--batasan)
+7. [Setup, Pengembangan & Deployment](#7-setup-pengembangan--deployment)
+8. [Troubleshooting](#8-troubleshooting)
 
 ---
 
-## 1. Pendahuluan & Ringkasan Eksekutif
+## 1. Ringkasan & Teknologi
 
-### 1.1 Gambaran Umum Sistem
-Hotel Property Management System (PMS) adalah aplikasi berbasis web *Single Page Application* (SPA) yang dirancang untuk memodernisasi dan mengotomatiskan seluruh alur kerja operasional hotel. Aplikasi ini mencakup manajemen reservasi individu (B2C) maupun grup korporat (B2B), kalender ketersediaan kamar interaktif (*Tape Chart*), penagihan folio, manajemen shift kasir dengan protokol *Blind Drop*, pembaruan status *Housekeeping*, serta penutupan harian transaksi (*Night Audit*) untuk memajukan tanggal bisnis hotel.
+**NG Hotel Management** adalah SPA zero-build untuk operasional hotel: reservasi, front desk, folio, kasir/shift, night audit, housekeeping, GCF, NSG, corporate, dan laporan.
 
-### 1.2 Teknologi Utama
-- **Frontend**: Pure Vanilla JavaScript (ES6 Modules) tanpa *build tool* (Zero-build architecture), Tailwind CSS (Utility-first styling), Phosphor Icons.
-- **Backend / Database**: Supabase (PostgreSQL 15+ dengan PostgREST API, Stored Procedures / RPC, Row Level Security, dan Supabase Storage).
-- **Hosting**: Vercel Static Hosting dengan integrasi CDN publik.
+| Lapisan | Teknologi |
+| --- | --- |
+| Frontend | Vanilla JavaScript ES6 Modules, Tailwind CSS via CDN, Phosphor Icons |
+| Backend | Supabase (PostgreSQL + PostgREST + RPC + Storage) |
+| Build | Tidak ada (zero-build) |
+| Hosting | Static hosting (Vercel / `python3 -m http.server`) |
 
-### 1.3 Daftar Istilah (Glosarium)
-
-| Istilah | Definisi |
-|---|---|
-| **Allotment** | Blok kamar yang dialokasikan khusus untuk travel agent, perusahaan, atau grup. |
-| **B2B (Business-to-Business)** | Akun korporat atau grup yang ditagihkan ke Master Folio. |
-| **B2C (Business-to-Consumer)** | Reservasi individu yang ditagihkan langsung ke folio pribadi tamu. |
-| **Blind Drop** | Prosedur penutupan shift kasir di mana kasir menginput jumlah fisik uang tanpa melihat estimasi sistem. |
-| **Business Date** | Tanggal operasional hotel (`system_settings.current_hotel_date`) yang terpisah dari tanggal kalender lokal hingga Night Audit dijalankan. |
-| **City Ledger / AR** | Piutang perusahaan/grup yang ditransfer ke Master Folio dan diselesaikan setelah checkout. |
-| **EOD (End of Day)** | Proses Night Audit harian yang memposting biaya kamar, menggeser tanggal bisnis, dan mencetak laporan keuangan. |
-| **FIT (Free Independent Traveler)** | Tamu perorangan/non-grup. |
-| **Folio** | Buku besar transaksi finansial tamu (memuat tagihan, pembayaran, dan transfer). |
-| **GCF (Guest Card File)** | Database master profil tamu yang memuat riwayat dan identitas tamu. |
-| **Master Folio** | Akun penagihan konsolidasi untuk grup B2B atau korporasi. |
-| **NSG (Non-Stay Guest)** | Tamu luar/walk-in yang menggunakan fasilitas hotel tanpa menginap. |
-| **Night Audit** | Rekonsiliasi harian untuk memverifikasi transaksi, memposting biaya kamar, dan memperbarui tanggal bisnis. |
-| **Opening Float** | Modal awal kasir saat membuka shift. |
-| **Over/Short** | Selisih antara deklarasi uang fisik kasir dengan estimasi sistem (Positif = Surplus, Negatif = Defisit). |
-| **Paymaster / Virtual Room** | Kamar virtual (awalan 'PM-') untuk konsolidasi tagihan grup B2B; tidak dihitung dalam okupansi fisik. |
-| **Tape Chart** | Tampilan kalender interaktif grid 14-hari yang menampilkan ketersediaan dan reservasi kamar. |
-| **Void** | Pembatalan transaksi terposting dengan *soft-delete* dan Jejak Audit (*Audit Trail*). |
+**Prinsip operasional:** semua uang harus terjejak di `folio_transactions`, semua posting terikat sesi kasir dan business date, dan setiap perubahan status kamar/reservasi harus terlihat di dashboard/tape chart.
 
 ---
 
-## 2. Arsitektur & Spesifikasi Teknis
-
-### 2.1 Arsitektur Tingkat Tinggi (High-Level Architecture)
+## 2. Arsitektur Singkat
 
 ```mermaid
-flowchart TB
-    subgraph Client["Browser (Client-Side SPA)"]
-        HTML["index.html (SPA Shell)"]
-        APP["js/app.js (Entry Point & Window Bindings)"]
-        MODULES["ES6 Modules<br/>frontdesk.js, reservation.js, folio.js,<br/>cashier.js, night_audit.js, operations.js,<br/>reports.js, shift.js, guestProfiles.js, settings.js"]
-        SERVICES["Services Layer (guestService.js)"]
-        UTILS["Utils (formatters.js)"]
-        CONFIG["Config (supabase.js)"]
-    end
-
-    subgraph CDN["External CDN Dependencies"]
-        TAILWIND["Tailwind CSS"]
-        PHOSPHOR["Phosphor Icons"]
-        SUPABASE_SDK["@supabase/supabase-js v2"]
-    end
-
-    subgraph Hosting["Vercel Static Hosting"]
-        STATIC["Static Assets (HTML, JS, CSS)"]
-    end
-
-    subgraph Backend["Supabase Platform"]
-        AUTH["Supabase Auth"]
-        POSTGREST["PostgREST REST API"]
-        DB[("PostgreSQL Database")]
-        RPC["Stored Procedures / RPC Functions"]
-        STORAGE["Supabase Storage (guest_documents)"]
-        RLS["Row Level Security (RLS)"]
-    end
-
-    HTML --> APP
-    APP --> MODULES
-    MODULES --> SERVICES
-    MODULES --> UTILS
-    MODULES --> CONFIG
-    HTML --> TAILWIND
-    HTML --> PHOSPHOR
-    CONFIG --> SUPABASE_SDK
-    Hosting --> HTML
-    CONFIG -->|HTTPS + Anon Key| POSTGREST
-    CONFIG -->|HTTPS + Anon Key| AUTH
-    CONFIG -->|HTTPS + Anon Key| STORAGE
-    POSTGREST --> DB
-    RPC --> DB
-    RLS --> DB
-    AUTH --> DB
+flowchart LR
+    HTML[index.html] --> APP[js/app.js]
+    APP --> MOD[js/modules/*]
+    MOD --> SVC[js/services/*]
+    MOD --> UTL[js/utils/*]
+    MOD --> CFG[js/config/supabase.js]
+    CFG --> SB[(Supabase: PostgREST + RPC + Storage)]
 ```
 
-### 2.2 Struktur Modular Frontend
-
-Aplikasi disusun menggunakan arsitektur modular ES6 tanpa pembungkus (*bundler*):
-- **`index.html`**: Antarmuka tunggal dengan wadah tampilan (*view container*) yang tersembunyi/tampil sesuai navigasi.
-- **`js/app.js`**: Titik masuk (*entry point*) yang mengimpor seluruh fungsi modul dan mengikatnya (*binding*) ke objek `window` agar kompatibel dengan *inline handler* HTML (`onclick`, `onchange`).
-- **`js/config/supabase.js`**: Inisialisasi klien Supabase JS SDK menggunakan `SUPABASE_URL` dan `SUPABASE_ANON_KEY`.
-- **`js/modules/`**:
-  - `frontdesk.js`: Pengelolaan Tape Chart, DataGrid kamar, dan Room Forecast.
-  - `reservation.js`: Modal pembuatan/edit reservasi, upload/kamera ID dokumen tamu, dan split reservasi.
-  - `group.js`: Pengelolaan alokasi kamar grup B2B dan *Rooming List*.
-  - `folio.js`: Transaksi tagihan/pembayaran, transfer *bill*, dan cetak *invoice*.
-  - `cashier.js` & `shift.js`: Buka/tutup shift kasir, kalkulator denominasi, logbook, dan laporan shift.
-  - `night_audit.js`: Pengecekan pra-audit (*Pre-audit Check*), eksekusi EOD, dan EOD Flash Report.
-  - `operations.js`: Housekeeping, Out of Order (OOO), pembatalan, dan profil korporat.
-  - `reports.js`: Laporan pendapatan harian (*Daily Revenue Report / DRR*).
-  - `guestProfiles.js` & `services/guestService.js`: Pencarian dan manajemen Master Guest Card File (GCF).
-  - `settings.js`: Pengaturan kamar, kategori, harga, *tax & service*, *meal plan*, dan konfigurasi sistem.
+- `js/app.js` mengimpor seluruh modul dan memasang handler ke `window` agar `onclick` di HTML bekerja.
+- `js/services/` berisi logika reusable: `guestService.js` (GCF) dan `ocrService.js` (OCR.space).
+- `js/modules/` berisi orkestrasi UI per domain.
+- Business date tunggal: `window.currentHotelDate` dari `system_settings.current_hotel_date`.
 
 ---
 
-## 3. Skema Database & Kamus Data
+## 3. Peta Navigasi & Peran
 
-### 3.1 Diagram Entitas Relasi (ERD)
+### 3.1 Sidebar
 
-```mermaid
-erDiagram
-    system_settings {
-        varchar setting_key PK
-        varchar setting_value
-    }
+| Grup | Menu | Tipe |
+| --- | --- | --- |
+| Frontdesk (accordion) | Dashboard & Tape Chart | View `#frontdesk-view` |
+| | Room Forecast | View `#room-forecast-view` |
+| | Non-Stay Guest (NSG) | View `#nsg-view` |
+| — | Housekeeping | View `#housekeeping-view` |
+| — | Corporate / Travel Agent | View `#corporate-view` |
+| — | Guest Profiles (GCF) | View `#view-guest-profiles` |
+| — | Night Audit | View `#night-audit-view` |
+| — | Daily Reports | Modal `#modal-daily-reports` |
+| Reports | Cashier Report | View `#cashier-report-view` |
+| | Daily Revenue Report (DRR) | View `#report-drr-view` |
+| | Cancel List | View `#cancel-list-view` |
+| — | Settings | View `#admin-settings-view` |
 
-    guest_card_files {
-        uuid id PK
-        varchar full_name
-        varchar phone
-        varchar email
-        varchar id_card_no
-        varchar address
-        varchar country
-        varchar city
-        varchar nationality
-    }
+**Topbar:** tombol **Logbook** (badge pending), badge shift aktif, **Open Shift**, **Close Shift**.
 
-    corporate_profiles {
-        uuid id PK
-        varchar company_name
-        varchar contact_person
-        varchar phone
-        varchar email
-    }
+> Di drawer mobile, menu **Cashier Report** tidak ditampilkan. Gunakan desktop atau handler `switchView('cashier-report')`.
 
-    room_types {
-        uuid id PK
-        varchar name
-        numeric base_price
-        uuid bed_type_id FK
-    }
+### 3.2 Peran operasional
 
-    rooms {
-        uuid id PK
-        varchar room_number
-        uuid room_type_id FK
-        varchar status
-        boolean is_virtual
-        varchar building
-        varchar floor
-    }
+| Peran | Fokus | Menu utama |
+| --- | --- | --- |
+| Front Desk | Arrival, in-house, departure, reservasi, grup, GCF | Dashboard & Tape Chart, Reservation, Group, GCF, Housekeeping, NSG, Cancel List |
+| Kasir | Posting charge/payment, transfer, checkout, shift | Folio, Cashier Report, Logbook |
+| Night Auditor | Tutup hari & laporan | Night Audit, EOD, Daily Reports, DRR |
+| Admin | Master data & konfigurasi | Settings, Corporate, GCF merge, Reports |
 
-    group_bookings {
-        uuid id PK
-        varchar group_name
-        uuid corporate_id FK
-        varchar contact_person
-        varchar status
-        varchar folio_number
-    }
-
-    reservations {
-        uuid id PK
-        varchar reservation_number
-        varchar folio_number
-        uuid guest_card_id FK
-        uuid room_type_id FK
-        uuid room_id FK
-        uuid group_booking_id FK
-        uuid parent_reservation_id FK
-        date check_in_date
-        date check_out_date
-        integer qty
-        numeric room_rate
-        varchar status
-        varchar guest_type
-        varchar document_url
-    }
-
-    master_folios {
-        uuid id PK
-        varchar folio_number
-        uuid group_id FK
-        varchar booking_reference
-        timestamp created_at
-    }
-
-    cashier_sessions {
-        uuid id PK
-        varchar user_id
-        varchar user_name
-        date business_date
-        varchar status
-        numeric opening_float
-        numeric declared_total_cash
-        numeric petty_cash_retained
-        numeric remittance_amount
-        numeric system_expected_cash
-        numeric over_short
-        jsonb denominations_json
-        timestamp closed_at
-    }
-
-    folio_transactions {
-        uuid id PK
-        uuid reservation_id FK
-        uuid master_folio_id FK
-        uuid cashier_session_id FK
-        date hotel_business_date
-        varchar transaction_type
-        varchar category
-        varchar description
-        integer qty
-        numeric unit_price
-        numeric amount
-        numeric total
-        numeric credit
-        varchar reference_number
-        boolean is_void
-        varchar void_reason
-        varchar voided_by
-        timestamp voided_at
-        uuid payment_method_id FK
-        varchar created_by
-        timestamp created_at
-    }
-
-    night_audit_history {
-        uuid id PK
-        date business_date
-        numeric total_revenue
-        integer total_occupied
-        numeric occupancy_rate
-        varchar executed_by
-        timestamp executed_at
-    }
-
-    guest_card_files ||--o{ reservations : "fk_reservations_guest_card"
-    corporate_profiles ||--o{ group_bookings : "has"
-    corporate_profiles ||--o{ reservations : "links"
-    room_types ||--o{ rooms : "contains"
-    room_types ||--o{ reservations : "categorizes"
-    rooms ||--o{ reservations : "assigns"
-    group_bookings ||--o{ reservations : "groups"
-    reservations ||--o{ reservations : "parent_of_child_split"
-    group_bookings ||--o{ master_folios : "b2b_master"
-    reservations ||--o{ folio_transactions : "personal_charges"
-    master_folios ||--o{ folio_transactions : "master_charges"
-    cashier_sessions ||--o{ folio_transactions : "session_posts"
-    night_audit_history }|..|| system_settings : "tracks"
-```
-
-### 3.2 Kamus Data Tabel Utama
-
-#### 1. `reservations`
-Menyimpan data reservasi tamu individu dan grup.
-
-| Nama Kolom | Tipe Data | Batasan | Keterangan |
-| :--- | :--- | :--- | :--- |
-| `id` | UUID | Primary Key | ID unik reservasi (`gen_random_uuid()`). |
-| `reservation_number`| VARCHAR | Unique | Kode reservasi (contoh: `RES-20251005-001`). |
-| `folio_number` | VARCHAR | Nullable | Nomor folio pribadi (contoh: `FOL-1001`). |
-| `guest_card_id` | UUID | Foreign Key | Relasi ke `guest_card_files.id`. |
-| `guest_name` | VARCHAR | Not Null | Nama utama tamu menginap. |
-| `booker_name` | VARCHAR | Nullable | Nama pemesan/kontak. |
-| `room_type_id` | UUID | Foreign Key | Relasi ke `room_types.id`. |
-| `room_id` | UUID | Foreign Key | Relasi ke `rooms.id` (null jika belum di-assign). |
-| `group_booking_id` | UUID | Foreign Key | Relasi ke `group_bookings.id` jika bagian dari grup. |
-| `parent_reservation_id`| UUID | Foreign Key | Self-reference ke reservasi induk pada pemisahan split kamar. |
-| `check_in_date` | DATE | Not Null | Tanggal masuk (check-in). |
-| `check_out_date` | DATE | Not Null | Tanggal keluar (check-out). |
-| `qty` | INTEGER | Default 1 | Jumlah kamar (di-split menjadi 1 untuk tiap kamar fisik). |
-| `room_rate` | NUMERIC | Not Null | Harga sewa kamar per malam. |
-| `status` | VARCHAR | Not Null | Status: `'GUARANTEED'`, `'6PM_HOLD'`, `'ORAL_CONFIRM'`, `'TENTATIVE'`, `'CHECKED_IN'`, `'CHECKED_OUT'`, `'CANCELLED'`. |
-| `guest_type` | VARCHAR | Default 'FIT'| Jenis tamu: `'FIT'`, `'Group'`, `'Non-Staying Guest'`. |
-| `document_url` | TEXT | Nullable | URL berkas KTP/Paspor di Supabase Storage. |
-
-#### 2. `folio_transactions`
-Buku besar transaksi keuangan mencatat charge, payment, deposit, dan transfer.
-
-| Nama Kolom | Tipe Data | Batasan | Keterangan |
-| :--- | :--- | :--- | :--- |
-| `id` | UUID | Primary Key | ID unik transaksi. |
-| `reservation_id` | UUID | Foreign Key | Relasi ke `reservations.id`. |
-| `master_folio_id` | UUID | Foreign Key | Relasi ke `master_folios.id` untuk tagihan grup/korporasi. |
-| `cashier_session_id`| UUID | Foreign Key | Relasi ke `cashier_sessions.id` (shift kasir penanggung jawab). |
-| `hotel_business_date`| DATE | Not Null | Tanggal bisnis hotel saat transaksi dicatat. |
-| `transaction_type` | VARCHAR | Not Null | Tipe: `'CHARGE'`, `'PAYMENT'`, `'DEPOSIT'`, `'TRANSFER'`. |
-| `category` | VARCHAR | Nullable | Kategori: `'ROOM_CHARGE'`, `'CASH'`, `'CREDIT_CARD'`, `'BANK_TRANSFER'`, `'EXTRA_CHARGE'`. |
-| `description` | TEXT | Not Null | Rincian deskripsi transaksi. |
-| `qty` | INTEGER | Default 1 | Jumlah item. |
-| `unit_price` | NUMERIC | Nullable | Harga satuan. |
-| `amount` | NUMERIC | Not Null | Total nilai transaksi (`qty * unit_price`). |
-| `is_void` | BOOLEAN | Default false| Indikator jika transaksi dibatalkan (soft delete). |
-| `void_reason` | TEXT | Nullable | Alasan pembatalan transaksi (wajib diisi). |
-| `voided_by` | VARCHAR | Nullable | Nama pengguna yang membatalkan. |
-| `voided_at` | TIMESTAMP | Nullable | Waktu pembatalan. |
-
-#### 3. `cashier_sessions`
-Mencatat shift kerja kasir, modal awal (*opening float*), penutupan *blind drop*, dan selisih kas.
-
-| Nama Kolom | Tipe Data | Batasan | Keterangan |
-| :--- | :--- | :--- | :--- |
-| `id` | UUID | Primary Key | ID unik shift kasir. |
-| `user_name` | VARCHAR | Not Null | Nama kasir penerima shift. |
-| `business_date` | DATE | Not Null | Tanggal bisnis hotel. |
-| `status` | VARCHAR | Not Null | Status: `'OPEN'` atau `'CLOSED'`. |
-| `opening_float` | NUMERIC | Default 0 | Modal kas awal kasir. |
-| `declared_total_cash`| NUMERIC | Nullable | Total kas fisik hasil hitungan kasir (Blind Drop). |
-| `remittance_amount` | NUMERIC | Nullable | Uang yang disetorkan ke bank (`declared - petty_cash_retained`). |
-| `system_expected_cash`| NUMERIC| Nullable | Estimasi kas menurut sistem. |
-| `over_short` | NUMERIC | Nullable | Selisih kas (`declared - expected`). |
-| `denominations_json`| JSONB | Nullable | Rincian jumlah lembar/koin uang kasir. |
-
-### 3.3 Indeks Optimalisasi Database
-Untuk menjaga kecepatan respon query saat volume data meningkat, indeks berikut diterapkan pada PostgreSQL:
-1. `idx_folio_tx_hotel_bdate`: Mempercepat agregat pendapatan harian dan EOD Flash Report.
-2. `idx_folio_tx_session_created`: Mempercepat penarikan transaksi per-shift kasir.
-3. `idx_cashier_sessions_status_bdate`: Mempercepat pengecekan pra-audit shift terbuka (`OPEN`).
-4. `idx_reservations_dates_status`: Mempercepat pendorongan data Tape Chart dan Room Forecast.
-5. `idx_reservations_room_dates`: Mempercepat fungsi deteksi bentrok kamar (`checkRoomConflict`).
+Aplikasi belum memiliki login/role di UI; pembatasan sebenarnya ada di RLS Supabase.
 
 ---
 
-## 4. Spesifikasi Kontrak Stored Procedure / API RPC Supabase
+## 4. Alur UX End-to-End
 
-Seluruh logika bisnis sensitif dieksekusi secara terpusat melalui *Stored Procedures* (RPC) di Supabase.
+### 4.1 Startup
 
-### 4.1 Katalog Fungsi RPC
+1. Buka aplikasi di browser (HTTP/HTTPS, bukan `file://`).
+2. `initApp()` membaca nama properti dan business date.
+3. Dashboard & tape chart dimuat; status shift dan logbook disiapkan.
+4. Jika Supabase gagal terhubung, banner status berubah merah dan data tidak muncul.
 
-#### 1. `fn_pre_night_audit_check()`
-- **Tujuan**: Validasi kesiapan sistem sebelum menjalankan Night Audit.
-- **Output**: `TABLE(can_proceed BOOLEAN, reason TEXT, open_shifts INTEGER, pending_arrivals INTEGER, pending_departures INTEGER)`.
-- **Aturan**: Blokir penuh jika terdapat `cashier_sessions` bersatus `'OPEN'`.
-
-#### 2. `fn_execute_night_audit(p_user_name VARCHAR)`
-- **Tujuan**: Melakukan penutupan harian EOD.
-- **Langkah Operasional**:
-  1. Memposting biaya kamar otomatis untuk seluruh tamu yang menginap (`CHECKED_IN`).
-  2. Menggeser `system_settings.current_hotel_date` sebanyak +1 hari.
-  3. Mencatat ringkasan ke `night_audit_history`.
-- **Output**: `JSONB` `{ success: true, new_business_date: "YYYY-MM-DD", total_revenue: 15000000, total_occupied: 35 }`.
-
-#### 3. `rpc_open_cashier_shift(p_cashier_name VARCHAR, p_shift_name VARCHAR, p_opening_float NUMERIC)`
-- **Tujuan**: Membuka shift kasir baru dengan menginput modal awal.
-- **Output**: Metadata shift baru berstatus `'OPEN'`.
-
-#### 4. `rpc_close_cashier_shift(p_shift_id UUID, p_actual_cash NUMERIC, p_cash_drop NUMERIC, p_notes TEXT)`
-- **Tujuan**: Menutup shift kasir dengan prosedur *Blind Drop*.
-- **Output**: `JSONB` perhitungan `over_short` dan `system_expected_cash`.
-
-#### 5. `rpc_get_available_physical_rooms(p_room_type_id UUID, p_check_in DATE, p_check_out DATE, p_current_res_id UUID)`
-- **Tujuan**: Mengambil daftar kamar fisik yang tersedia tanpa bentrok reservasi lain pada rentang tanggal terkait.
-
-#### 6. `rpc_post_folio_transaction(...)`
-- **Tujuan**: Memposting tagihan (*charge*) atau pembayaran (*payment*) ke folio pribadi/master. Menautkan secara otomatis `hotel_business_date` dan `cashier_session_id`.
-
-#### 7. `rpc_transfer_folio_transaction(p_transaction_ids UUID[], p_target_reservation_id UUID, p_target_master_folio_id UUID)`
-- **Tujuan**: Memindahkan item transaksi dari satu folio ke folio lain atau Master Folio dengan catatan *reversal entry*.
-
-#### 8. `rpc_void_folio_transaction(p_transaction_id UUID, p_void_reason TEXT)`
-- **Tujuan**: Membatalkan transaksi secara *soft delete* (`is_void = true`) disertai alasan wajib dan nama pengguna.
-
-#### 9. `rpc_process_checkout(p_reservation_id UUID)`
-- **Tujuan**: Proses checkout tamu. Menvalidasi saldo nol (`balance == 0`), mengubah status reservasi menjadi `'CHECKED_OUT'`, dan mengubah status kamar fisik menjadi `'Dirty'`.
-
----
-
-## 5. Panduan Operasional Pengguna (User Manual)
-
-### 5.1 Peran Pengguna & Hak Akses
-
-1. **Front Desk Agent / Kasir**:
-   - Melihat Dashboard, Tape Chart, dan Room Forecast.
-   - Membuat/mengedit reservasi individu, mengunggah ID tamu, atau mengambil foto lewat webcam.
-   - Membuka & menutup shift kasir pribadi.
-   - Memposting tagihan, pembayaran, dan transfer bill folio.
-   - Melakukan Check-In dan Check-Out tamu.
-   - Memperbarui status Housekeeping.
-
-2. **Night Auditor / Finance Officer**:
-   - Memiliki semua hak akses Front Desk.
-   - Menjalankan Pre-Audit Check dan eksekusi Night Audit.
-   - Mencetak EOD Flash Report dan Laporan Rekonsiliasi Kasir.
-   - Mengelola pemrosesan deposit dan pembatalan reservasi.
-
-3. **System Administrator / Hotel Manager**:
-   - Memiliki semua hak akses Night Auditor.
-   - Mengonfigurasi data master: Tipe Kamar, Kamar Fisik, Harga, Tax & Service, Meal Plan, Rate Plan, dan Profil Korporat.
-   - Menggabungkan (*merge*) profil tamu ganda di GCF Master.
-
----
-
-### 5.2 Alur Kerja Modul Utama
-
-#### Modul 1: Frontdesk Dashboard & Tape Chart
+### 4.2 Alur harian front desk
 
 ```mermaid
 flowchart TD
-    A[Buka Dashboard Frontdesk] --> B[Sistem Memuat Hotel Business Date]
-    B --> C[Render Kartu Ringkasan: Arrival, Departure, Occupied, Available]
-    C --> D[Render DataGrid Reservasi & Grid Tape Chart 14-Hari]
-    D --> E{Tindakan Pengguna}
-    E -->|Klik Cell Kamar| F[Buka Modal Reservasi Baru]
-    E -->|Drag Rentang Tanggal| G[Otomatis Isi Tanggal Check-in/Out & Buka Modal Reservasi]
-    E -->|Klik Kapsul Reservasi| H[Buka Modal Edit Reservasi]
-    E -->|Klik Tombol Check-In| I[Sistem Validasi Bentrok Kamar & Ubah Status ke CHECKED_IN]
+    A[Startup] --> B[Dashboard: pilih tanggal]
+    B --> C[Tab Arrival]
+    C --> D{Kamar sudah ada?}
+    D -->|Belum| E[Assign Room -> pilih kamar VC]
+    D -->|Sudah| F[Check-in]
+    E --> F
+    F --> G[Tab In-House -> buka Folio]
+    G --> H[Posting charge/payment]
+    H --> I[Tab Departure -> Check-out]
+    I --> J[Balance harus 0]
+    J --> K[Selesai]
 ```
 
-- **Fitur Utama**:
-  - **Tape Chart Grid 14-Hari**: Menampilkan baris kamar fisik dan kapsul reservasi berwarna sesuai status.
-  - **Drag-to-Select**: Geser dan tahan mouse pada baris kamar untuk memilih rentang tanggal masuk/keluar secara langsung.
-  - **Laci Kamar Unassigned**: Reservasi yang belum mendapat alokasi nomor kamar fisik akan masuk ke laci bawah untuk di-assign secara *drag-and-drop* atau manual.
+### 4.3 Alur reservasi baru
 
----
+1. Klik **+ New Reservation** (atau drag di tape chart).
+2. Isi **Guest & Booker Info**:
+   - pilih Guest Type, Card Type, Title;
+   - isi Nama Tamu (wajib) dan Nomor Telepon (wajib);
+   - isi identitas KTP (manual, autocomplete GCF, atau OCR).
+3. Isi **Stay Details**: check-in, check-out, nights, ETA/ETD, adult/child.
+4. Isi **Room & Pricing**: room type (wajib), rate code (wajib), room number (opsional), rate, meal plan, segment, source, voucher, corporate, diskon, qty, extrabed.
+5. Periksa **Daily Rate Breakdown**; ubah rate per tanggal bila perlu.
+6. Opsional: tambah deposit di Card D.
+7. Klik **Save Reservation**.
+8. Sistem memvalidasi field wajib, bentrok kamar, dan menyimpan reservasi + daily rates.
 
-#### Modul 2: Pemesanan Kamar (Reservation) & Group Booking Split
+### 4.4 Alur check-in
+
+1. Buka **Arrival List**.
+2. Jika belum ada kamar → **Assign Room** → pilih kamar → simpan.
+3. Klik **Check-in**.
+4. Sistem menolak bila:
+   - kamar bentrok dengan reservasi lain;
+   - status kamar bukan **VC**.
+5. Sukses → reservasi `CHECKED_IN`, kamar `OC`, dashboard/tape chart refresh.
+
+### 4.5 Alur folio & checkout
+
+1. Buka folio dari **In-House**/**Departure** atau tombol **Open Folio** di edit reservasi.
+2. Tab **Folio Pribadi**:
+   - lihat Expected Total dan Current Balance;
+   - **+ Add Charge**, **+ Add Payment**, **+ Paid Out**;
+   - pilih transaksi → **Transfer Selected Item(s)** atau **Move to Master Folio**;
+   - **Void** wajib alasan.
+3. Tab **Master Folio** (bila grup):
+   - lihat kamar terhubung dan transaksi konsolidasi;
+   - **+ Add Master Charge**, **Bayar Master Folio**, **Cetak Master Invoice**.
+4. Klik **Process Check-out**.
+5. Checkout ditolak bila balance ≠ 0.
+6. Sukses → reservasi `CHECKED_OUT`, kamar `VD`.
+
+### 4.6 Alur group booking
+
+1. Klik **+ New Group Reservation**.
+2. Isi nama grup, corporate (opsional), check-in/out.
+3. Tambah baris allotment: tipe kamar, qty, agreed rate. Minimal 1 baris.
+4. Simpan → grup muncul di tab **Group Bookings**.
+5. Aksi **Split Rooms** → rooming list → isi nama tamu per kamar → simpan.
+6. Setiap kamar menjadi reservasi individual; tagihan dapat dikonsolidasi ke master folio.
+7. **Cancel** grup ditolak bila ada deposit aktif di master folio.
+
+### 4.7 Alur kasir & night audit
 
 ```mermaid
 flowchart TD
-    A[Buka Modal Reservasi] --> B[Cari/Input Data Tamu via Master GCF]
-    B --> C[Pilih Tipe Kamar & Tanggal Menginap]
-    C --> D[Pilih Nomor Kamar Fisik dari Dropdown]
-    D --> E[Upload KTP atau Capture Foto Webcam]
-    E --> F{Qty Kamar > 1?}
-    F -->|Ya| G[Wajibkan Nama Grup & Simpan Master Group]
-    F -->|Tidak| H[Simpan Reservasi Single]
-    G --> I[Jalankan Split Group Reservation]
-    I --> J[Sistem Memecah Menjadi N Reservasi Child Qty=1]
+    A[Open Shift] --> B[Posting transaksi]
+    B --> C[Cashier Report: shift OPEN]
+    C --> D[Tutup Shift & Setoran]
+    D --> E[Hitung pecahan + petty cash]
+    E --> F[Submit: hitung over/short]
+    F --> G[Night Audit: checklist]
+    G --> H{Semua aman?}
+    H -->|Tidak| I[Selesaikan pending / tutup shift]
+    I --> G
+    H -->|Ya| J[Jalankan Night Audit]
+    J --> K[EOD Report + business date +1]
 ```
 
-- **Prosedur Upload Dokumen / Webcam**:
-  - Pengguna dapat mengunggah foto KTP/Paspor. Sistem di browser akan mengompres foto secara otomatis (JPEG quality 0.7, lebar maksimum 800px) sebelum diunggah ke Supabase Storage `guest_documents`.
-  - Alternatif kamera webcam langsung tersedia melalui tombol "Ambil Foto ID".
+### 4.8 Alur cancel & reactivate
+
+1. Dari edit reservasi → **Cancel Booking**.
+2. Jika ada deposit → pilih **Refund Deposit** atau **Cancellation Fee**.
+3. Isi alasan → status `Cancelled`.
+4. Buka **Reports → Cancel List**.
+5. **View** untuk melihat detail; **Reactivate** untuk memilih kamar baru dan menyimpan kembali sebagai `GUARANTEED`.
 
 ---
 
-#### Modul 3: Manajemen Folio & Akuntansi Tamu
+## 5. Panduan per Modul
 
-```mermaid
-flowchart TD
-    A[Buka Modal Folio Reservasi] --> B[Sistem Hitung Total Tagihan, Pembayaran & Saldo]
-    B --> C{Pilihan Aksi}
-    C -->|Tambah Charge| D[Post Charge: Kamar, Laundry, Resto, dll.]
-    C -->|Tambah Pembayaran| E[Post Payment: Cash, Card, Transfer, Deposit]
-    C -->|Transfer Bill| F[Pilih Item & Pindahkan ke Kamar Lain / NSG]
-    C -->|Pindahkan ke Master| G[Transfer Item ke Master Folio B2B]
-    C -->|Pembatalan Transaksi| H[Void Transaksi dengan Alasan Wajib]
-    C -->|Proses Checkout| I{Saldo == 0?}
-    I -->|Ya| J[Proses Checkout Berhasil -> Kamar Set Dirty]
-    I -->|Tidak| K[Peringatan: Saldo Belum Lunas!]
+### 5.1 Dashboard & Tape Chart
+
+**Dashboard (kiri):**
+
+| Kontrol | Fungsi |
+| --- | --- |
+| Date picker | Memilih tanggal operasional yang ditampilkan |
+| Filter Tipe Kamar | Menyaring arrival/in-house/departure |
+| Smart Search | Cari No. reservasi, booking reference, nama tamu, nomor kamar |
+| Refresh Dashboard | Memuat ulang data |
+
+**Tab:**
+- **Arrival List** — counter jumlah arrival; aksi **Assign Room** atau **Check-in**.
+- **In-House List** — aksi **Folio**.
+- **Departure List** — aksi **Check-out** (membuka folio).
+- **Group Bookings** — sub-tab **Active Groups** / **Cancel List**; aksi **Split Rooms**, **Edit**, **Cancel**.
+
+**Aturan:**
+- NSG, kamar virtual, dan kamar `pm-*` disembunyikan.
+- Reservasi `Cancelled`/`CHECKED_OUT` tidak dimuat.
+- Qty > 1 menampilkan tombol **Split Reservasi**.
+
+**Tape Chart (kanan):**
+
+| Kontrol | Fungsi |
+| --- | --- |
+| Today | Kembali ke business date |
+| ◀ / ▶ | Geser 7 hari |
+| Jump to Date | Lompat ke tanggal |
+| Filter tipe kamar | Saring baris kamar |
+| Quick Search (Enter) | Cari reservasi, pindah grid, sorot kapsul 3 detik |
+
+**Warna kapsul:**
+- Biru: `GUARANTEED`/`Reserved`.
+- Hijau: `CHECKED_IN`/`Checkin`.
+- Kuning: `TENTATIVE`.
+- Merah: OOO; Abu-abu: OOS.
+- Panel bawah: **Unassigned Reservations** (belum ada kamar).
+
+**Drag-to-book:** drag dari tanggal A ke B pada baris kamar yang sama → modal reservasi terisi otomatis (check-out = tanggal akhir + 1).
+
+### 5.2 Room Forecast
+
+1. Buka **Frontdesk → Room Forecast**.
+2. Pilih **Start Date** (default business date).
+3. Tabel menampilkan 14 hari dengan baris:
+   - Room Total
+   - Out of Order
+   - Room Available
+   - Room Occupied
+   - Room Sold
+   - Compliment / House Use
+   - % Occupancy (merah bila > 90%)
+
+> ADR/RevPAR tidak ada di sini; lihat **DRR**.
+
+### 5.3 Membuat reservasi
+
+**Tab Details — Card A (Guest & Booker):**
+
+| Field | Wajib | Catatan |
+| --- | --- | --- |
+| Guest Type | ✓ | Staying / Non-Staying |
+| Booker Name | — | Bisa diisi otomatis dari GCF |
+| Card Type | — | Individual/Corporate/Travel Agent |
+| Title | — | Mr./Mrs./Ms./Dr. |
+| Foto ID | — | Upload/webcam/scan |
+| Tipe Identitas | — | KTP/Paspor/SIM |
+| NIK | — | 16 digit |
+| Nama Lengkap | ✓ | Autocomplete GCF |
+| Tempat/Tanggal Lahir | — | |
+| Jenis Kelamin | — | Laki-laki/Perempuan |
+| Alamat, RT/RW, Kel/Desa, Kecamatan, Kab/Kota, Provinsi | — | Struktur KTP |
+| Kewarganegaraan | — | Default Indonesia |
+| Phone | ✓ | |
+| Email | — | |
+
+**Card B (Stay):** Check-in, Check-out, Nights, ETA, ETD, Adult, Child.
+
+**Card C (Room & Pricing):** Room Type (wajib), Room Number, Rate Code (wajib), Room Rate, Meal Plan, Segment, Source, Voucher, Corporate, Diskon, Qty, Group Name, Extrabed, Total Preview, Daily Rate Breakdown.
+
+**Card D (Status & Deposit):** Status (`GUARANTEED`, `6PM_HOLD`, `ORAL_CONFIRM`, `TENTATIVE`), Add Deposit, riwayat deposit, komentar, Save to GCF.
+
+**Langkah:**
+1. Pilih tanggal → grid daily rate terbentuk.
+2. Pilih tipe kamar & rate code → rate otomatis (bisa override).
+3. Pilih kamar (opsional) → sistem cek bentrok.
+4. Tambah deposit (opsional).
+5. Simpan.
+
+**Multi-kamar (Qty > 1):**
+- Group Name wajib.
+- Sistem membuat `group_bookings`, reservasi induk `-1`, anak `-2..n`, dan satu `master_folios`.
+- Anak dibuat tanpa kamar; assign kamar lewat edit/rooming list.
+
+**Edit reservasi:**
+- Jika nama tamu diubah, tautan GCF lama dilepas.
+- Jika ada data identitas dan belum tertaut GCF, profil dibuat/di-upsert berdasarkan NIK.
+- Daily rates diganti (delete + insert).
+
+**Reactivate:**
+- Dari Cancel List → **Reactivate**.
+- Pilih kamar baru → **Save & Reactivate** → status `GUARANTEED`.
+
+### 5.4 OCR KTP/Paspor
+
+1. Pastikan Admin sudah mengisi **Settings → Invoice Setting → OCR.space API Key**.
+2. Di modal reservasi, unggah foto atau ambil via webcam.
+3. Klik **Scan KTP/Paspor (OCR)**.
+4. Field yang dikenali terisi otomatis:
+   - NIK, Nama, Tempat/Tanggal Lahir, Jenis Kelamin;
+   - Alamat, RT/RW, Kel/Desa, Kecamatan, Kab/Kota, Provinsi, Kewarganegaraan.
+5. Periksa hasil; perbaiki bila perlu; simpan.
+6. Bila hasil kosong, gunakan foto lebih terang atau isi manual.
+
+**Catatan:** gambar dikompres maks 800 px JPEG 0.7 sebelum dikirim; OCR.space dipanggil langsung dari browser dengan `OCREngine=2`.
+
+### 5.5 GCF (Guest Card File)
+
+1. Buka **Guest Profiles (GCF)**.
+2. Tab: **All**, **Individual**, **Company**, **Travel Agent**.
+3. Cari berdasarkan nama/HP/email/NIK/perusahaan.
+4. Aksi baris:
+   - **Edit** → modal 3 tab (Basic, Contacts, Rates);
+   - **Riwayat** → stay history;
+   - **Hapus** → hapus profil + kontak/rate.
+5. **Merge Profiles** untuk menggabungkan duplikat.
+
+**Editor Basic:** identitas, kontak, alamat, negara/kota, pekerjaan (khusus GCF), credit limit/sales/contract expiry/diskon untuk company.
+
+### 5.6 Folio & pembayaran
+
+1. Buka folio dari dashboard atau edit reservasi.
+2. Tab **Folio Pribadi**:
+   - **+ Add Charge** → pilih item `extra_charges`/custom, qty, unit price, kategori.
+   - **+ Add Payment** → nominal, payment method, reference.
+   - **+ Paid Out** → kas keluar.
+   - **Void** → alasan wajib.
+   - **Transfer Selected Item(s)** / **Move to Master Folio**.
+3. Tab **Master Folio**:
+   - lihat total charges/payments/balance;
+   - tambah charge/payment master;
+   - cetak master invoice.
+4. **Print Folio** untuk invoice personal.
+5. **Process Check-out** hanya bila balance 0.
+6. Untuk NSG, tombol berubah menjadi **Close Bill** → status `INACTIVE`.
+
+### 5.7 Kasir & shift
+
+**Open Shift:**
+- Topbar → **Open Shift** → nama kasir, shift (Pagi/Siang/Malam), opening float → simpan (RPC).
+- Atau dari **Cashier Report** saat belum ada sesi → form nama kasir + opening float → simpan.
+
+**Selama shift:**
+- **Cashier Report** menampilkan ringkasan shift dan tombol **Tutup Shift & Setoran**.
+- Nominal kas seharusnya disembunyikan (blind drop).
+
+**Tutup shift:**
+1. Klik **Tutup Shift & Setoran**.
+2. Isi qty pecahan: Rp100.000, 50.000, 20.000, 10.000, 5.000, 2.000, 1.000, 500.
+3. Isi **petty cash retained** (default opening float).
+4. Submit.
+5. Sistem menghitung:
+   - `system_net_cash` = cash payment − paid out;
+   - `system_expected_cash` = opening float + net cash;
+   - `remittance_amount` = declared cash − petty cash;
+   - `over_short` = declared cash − expected cash.
+6. Laporan shift ditampilkan.
+
+**Logbook:**
+- Topbar → **Logbook**.
+- Tambah catatan: kategori, nomor kamar, pesan.
+- Tandai **Selesai** untuk resolve.
+- Badge merah menunjukkan jumlah pending.
+
+### 5.8 Night Audit
+
+1. Buka **Night Audit**.
+2. Periksa empat kartu:
+   - Tanggal Bisnis Saat Ini;
+   - Pending Arrivals;
+   - Pending Departures;
+   - Shift Kasir Terbuka.
+3. Bila ada kendala, banner merah dan tombol audit nonaktif.
+4. Klik **Jalankan Night Audit** → konfirmasi.
+5. Sistem memposting room charge, memajukan business date, menyimpan riwayat.
+6. **EOD Report** terbuka otomatis; bisa dicetak.
+7. Riwayat audit dapat dicetak ulang dari **Seksi C**.
+
+### 5.9 Laporan
+
+**Daily Reports (modal):**
+- Pilih tanggal.
+- Seksi 1: Summary Cashier (Cash/Card/Transfer/Grand Total).
+- Seksi 2: Guest Balances (in-house).
+- Seksi 3: Check-out List.
+- Cetak via `window.print()`.
+
+**DRR:**
+- Pilih tanggal.
+- KPI: Occupancy, ADR, RevPAR, Total Gross Revenue (Today vs MTD).
+- Revenue breakdown: Room, F&B, Other.
+- Room statistics: inventory, OOO, available, occupied.
+- Cashier collections per payment method.
+- Cetak laporan.
+
+**Cashier Report:**
+- State belum ada shift → form open shift.
+- State OPEN → ringkasan + tutup shift.
+- State CLOSED → laporan shift siap cetak.
+
+**Cancel List:**
+- Daftar reservasi `Cancelled` + alasan.
+- Aksi **View** dan **Reactivate**.
+
+### 5.10 Housekeeping
+
+1. Buka **Housekeeping**.
+2. Setiap kartu kamar menampilkan status dan tipe kamar.
+3. Quick action:
+   - VD → **Mark Clean (VC)**;
+   - VC → **Mark Dirty (VD)**.
+4. Dropdown **Update Status**: VD, VC, OC, OD, OOO, OOS.
+5. Memilih **OOO/OOS** membuka modal blokir: tipe blok, tanggal mulai/selesai, alasan.
+6. Simpan → `room_blocks` dibuat dan `rooms.status` diperbarui.
+
+### 5.11 NSG / Paymaster
+
+1. Buka **Frontdesk → Non-Stay Guest (NSG)**.
+2. Klik **+ New NSG Account**.
+3. Isi nama akun dan keterangan.
+4. Simpan → nomor `NSG-...`, status `ACTIVE`, `room_rate = 0`.
+5. **Open Folio** untuk charge/payment.
+6. **Close Bill** → status `INACTIVE`.
+
+### 5.12 Corporate / Travel Agent
+
+1. Buka **Corporate / Travel Agent**.
+2. Tambah/edit profil: nama perusahaan, NPWP, PIC, billing address, term of payment, credit limit.
+3. Profil muncul sebagai **Bill Receiver (Corporate)** di reservasi dan pilihan corporate di group booking.
+
+### 5.13 Settings
+
+10 tab: Room Types, Rooms, Meal Plans, Rate Structure, Tax & Service, Extra Charges, Payment Methods, Invoice Setting, Market Segments, Revenue Centers.
+
+**Invoice Setting:**
+- Prefix invoice, footer notes, RC terms.
+- OCR.space API Key (disimpan ke `system_settings`).
+- Simpan → key di-cache di `window.cachedOcrApiKey`.
+
+**Room bulk:** nomor kamar dapat diisi beberapa sekaligus dengan pemisah koma.
+
+---
+
+## 6. Aturan Bisnis & Batasan
+
+1. **Business date** selalu dari `system_settings.current_hotel_date`, bukan `new Date()`.
+2. **Check-in** hanya untuk kamar `VC` dan tanpa bentrok tanggal.
+3. **Check-out** hanya bila balance folio = 0.
+4. **Void** wajib alasan; transaksi tetap tampil sebagai jejak audit.
+5. **Posting** membutuhkan sesi kasir aktif.
+6. **Night audit** tidak boleh dijalankan bila ada pending arrival/departure atau shift `OPEN`.
+7. **Cancel group** ditolak bila master folio memiliki deposit.
+8. **Kamar virtual/PM** tidak dihitung dalam okupansi fisik.
+9. **NSG** ditutup dengan **Close Bill** (`INACTIVE`), bukan checkout.
+10. **Deposit** reservasi diposting sebagai `PAYMENT` setelah reservasi tersimpan.
+11. **Multi-kamar** membuat reservasi induk + anak dan satu master folio.
+12. **Realtime** hanya untuk `rooms`; modul lain perlu refresh manual.
+13. **OCR key** plaintext dan dipanggil langsung dari browser (risiko keamanan).
+14. **Tidak ada auth/role UI**; kontrol ada di RLS.
+15. **Dua jalur open/close shift** (RPC vs insert/update langsung) masih ada.
+
+---
+
+## 7. Setup, Pengembangan & Deployment
+
+### 7.1 Menjalankan lokal
+
+```bash
+# Zero-build: tidak perlu npm install
+python3 -m http.server 8000
+# buka http://localhost:8000
 ```
 
-- **Fitur Master Folio B2B**:
-  - Tagihan tamu grup dapat dipindahkan ke Master Folio (`master_folios`).
-  - Item yang telah dipindah diberi lencana (*badge*) khusus "Transferred to Master" dan dikeluarkan dari perhitungan saldo pribadi tamu.
+### 7.2 Verifikasi wajib sebelum commit
 
----
-
-#### Modul 4: Manajemen Shift Kasir (Cashier Shift)
-
-```mermaid
-flowchart TD
-    A[Buka Tampilan Shift Kasir] --> B{Kasir Memiliki Shift OPEN?}
-    B -->|Tidak| C[Input Modal Awal Float & Buka Shift Baru]
-    B -->|Ya| D[Kasir Melakukan Operasi Harian]
-    D --> E[Kasir Mengklik Tutup Shift]
-    E --> F[Buka Kalkulator Denominasi - Prosedur Blind Drop]
-    F --> G[Input Jumlah Lembar Uang Tanpa Melihat Estimasi Sistem]
-    G --> H[Sistem Hitung Remitansi Deposit & Selisih Over/Short]
-    H --> I[Cetak Laporan Rekonsiliasi Kasir 4-Bagian]
+```bash
+for f in js/app.js js/config/*.js js/utils/*.js js/services/*.js js/modules/*.js; do
+  cp "$f" "/tmp/$(basename "$f" .js).mjs"
+  node --check "/tmp/$(basename "$f" .js).mjs" || echo "SYNTAX ERROR: $f"
+done
 ```
 
-- **Laporan 4-Bagian Rekonsiliasi**:
-  1. *Cash Movement* (Modal Awal, Penerimaan Kas, Pengeluaran Kas, Net Kas).
-  2. *Non-Cash Payments* (EDC Kredit/Debit, Transfer Bank).
-  3. *City Ledger / AR Transfers* (Transfer ke Master Folio).
-  4. *Voided Transactions* (Daftar transaksi yang dibatalkan).
+Cek ID yang dicari JS tetapi tidak ada di HTML:
 
----
-
-#### Modul 5: Night Audit & Penutupan Harian (EOD)
-
-```mermaid
-flowchart TD
-    A[Buka Tampilan Night Audit] --> B[Jalankan Pre-Audit Checklist]
-    B --> C{Apakah Ada Shift Kasir Masih OPEN?}
-    C -->|Ya| D[BLOKIR: Tampilkan Daftar Kasir yang Belum Tutup Shift]
-    C -->|Tidak| E[Izinkan Eksekusi Night Audit]
-    E --> F[Auditor Mengonfirmasi Eksekusi Night Audit]
-    F --> G[Sistem Post Otomatis Biaya Kamar In-House]
-    G --> H[Sistem Geser Tanggal Bisnis Hotel +1 Hari]
-    H --> I[Tampilkan Modal EOD Flash Report & Auto-Reload Aplikasi]
+```bash
+python3 - <<'PY'
+import re, glob
+html = open('index.html', encoding='utf-8', errors='replace').read()
+ids = set(re.findall(r'\bid="([^"]+)"', html))
+for f in glob.glob('js/**/*.js', recursive=True):
+    src = open(f, encoding='utf-8', errors='replace').read()
+    missing = {m for m in re.findall(r"getElementById\(\s*['\"]([^'\"]+)['\"]", src) if m not in ids}
+    if missing:
+        print(f, '->', ', '.join(sorted(missing)))
+PY
 ```
 
----
+### 7.3 E2E
 
-## 6. Aturan Bisnis & Batasan Operasional
+```bash
+pip install playwright && playwright install chromium
+python3 -m http.server 8000 &
+python3 test_guest_lifecycle.py
+```
 
-1. **Kedaulatan Tanggal Bisnis (Business Date Sovereignty)**:
-   Seluruh transaksi finansial, laporan pendapatan harian, dan pencatatan shift kasir mengacu pada `current_hotel_date` di `system_settings`, bukan pada jam/tanggal komputer lokal browser.
-2. **Syarat Pelunasan Checkout**:
-   Tamu tidak dapat di-checkout-kan (`CHECKED_OUT`) jika saldo akhir folio belum bernilai `0`.
-3. **Penguncian Stok Kamar (Room Inventory Lock)**:
-   Reservasi dengan status `GUARANTEED`, `6PM_HOLD`, `ORAL_CONFIRM`, dan `CHECKED_IN` mengunci ketersediaan kamar. Status `TENTATIVE` tidak mengunci ketersediaan.
-4. **Prinsip Non-Destruktif Void**:
-   Transaksi finansial yang sudah terposting tidak boleh dihapus secara fisik (*hard delete*). Pembatalan menggunakan *soft delete* (`is_void = true`) dengan mencatat alasan wajib, waktu, dan nama pengguna.
-5. **Proteksi Bentrok Kamar Fisik**:
-   Sistem secara otomatis mencegah penetapan nomor kamar fisik yang sama pada reservasi dengan tanggal menginap yang tumpang tindih (*overlapping*).
+Test menulis data nyata ke Supabase. Jangan jalankan ke produksi.
 
----
+### 7.4 Deployment
 
-## 7. Panduan Setup, Pengembangan Lokal & Deployment
-
-### 7.1 Prasyarat System
-- Web Server Statis (Python HTTP Server, Live Server, Nginx, atau Vercel).
-- Akun dan Proyek Supabase aktif.
-
-### 7.2 Langkah Pengembangan Lokal
-
-1. Kloning repositori proyek ke komputer lokal.
-2. Buka berkas `js/config/supabase.js`.
-3. Pastikan konfigurasi `SUPABASE_URL` dan `SUPABASE_ANON_KEY` sudah sesuai:
-   ```javascript
-   export const SUPABASE_URL = 'https://YOUR_PROJECT_ID.supabase.co';
-   export const SUPABASE_ANON_KEY = 'YOUR_ANON_PUBLISHABLE_KEY';
-   export const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-   ```
-4. Jalankan *HTTP Web Server* lokal (Jangan membuka `index.html` via `file://` karena modul ES6 membutuhkan konteks HTTP/HTTPS):
-   ```bash
-   # Menggunakan Python 3
-   python3 -m http.server 8000
-
-   # Atau menggunakan Node.js serve
-   npx serve .
-   ```
-5. Buka `http://localhost:8000` di peramban (Google Chrome direkomendasikan).
-
-### 7.3 Deployment ke Vercel
-
-1. Hubungkan repositori GitHub/GitLab ke Vercel.
-2. Setel *Build Command* menjadi kosong (karena aplikasi ini *Zero-build SPA*).
-3. Setel *Output Directory* menjadi root `./`.
-4. Tambahkan Environment Variables `SUPABASE_URL` dan `SUPABASE_ANON_KEY` pada pengaturan Vercel jika diperlukan.
-5. Jalankan Deploy.
+- Deploy sebagai file statis (Vercel/Netlify/Nginx).
+- Tidak ada langkah build.
+- Pastikan `index.html` dan folder `js/` ter-deploy bersama.
+- Konfigurasi Supabase ada di `js/config/supabase.js` (URL + publishable key).
 
 ---
 
-## 8. Panduan Identifikasi & Penyelesaian Masalah (Troubleshooting)
+## 8. Troubleshooting
 
-### 8.1 Masalah Umum & Solusinya
+| Gejala | Penyebab umum | Solusi |
+| --- | --- | --- |
+| Halaman kosong / tombol mati | Modul gagal parse/import | `node --check` semua file; cek Console |
+| Data tidak muncul | Supabase/RLS/query error | Cek Console & banner status; verifikasi RLS |
+| `invalid input syntax for type uuid` | String kosong ke kolom uuid | Sanitasi ke `null` |
+| `invalid input syntax for type date` | Tanggal kosong/salah format | Gunakan `formatDateISO` |
+| GCF tidak muncul | RPC pencarian error | Fallback query; cek `rpc_search_guest_cards` |
+| Routing tidak tersimpan | `folio_routing_rules` tidak ada | Buat tabel atau biarkan nonaktif |
+| Check-in gagal | Kamar bukan VC / bentrok | Ubah status kamar / pilih kamar lain |
+| Check-out gagal | Balance ≠ 0 | Lunasi folio / void transaksi |
+| Night audit diblokir | Pending arrival/departure/shift OPEN | Selesaikan di modul terkait |
+| Over/short ≠ 0 | Kas fisik tidak cocok | Periksa denomination, paid out, void |
+| Business date tidak maju | Night audit gagal | Cek `fn_execute_night_audit` & `system_settings` |
+| OCR tidak mengisi field | Key kosong / foto buram | Isi key di Settings; foto lebih terang |
 
-#### 1. Night Audit Terblokir: "Open Cashier Shifts Exist"
-- **Penyebab**: Terdapat shift kasir yang masih berstatus `'OPEN'` pada tanggal bisnis saat ini.
-- **Solusi**:
-  1. Identifikasi kasir yang belum menutup shift dari pesan peringatan.
-  2. Minta kasir terkait untuk melakukan penutupan shift (Blind Drop).
-  3. Jika kasir berhalangan, Administrator dapat menutup shift secara manual melalui query SQL:
-     ```sql
-     UPDATE cashier_sessions
-     SET status = 'CLOSED', closed_at = NOW(),
-         declared_total_cash = system_expected_cash,
-         over_short = 0,
-         denominations_json = '{"admin_override": true}'::jsonb
-     WHERE id = 'ID_SHIFT_KASIR';
-     ```
-
-#### 2. Pesan Kesalahan Bentrok Kamar Saat Check-In
-- **Penyebab**: Kamar fisik telah dialokasikan ke reservasi aktif lain pada rentang tanggal yang bersinggungan.
-- **Solusi**: Ubah alokasi nomor kamar pada reservasi baru ke kamar lain yang masih kosong melalui modal edit reservasi.
-
-#### 3. Kesalahan Foreign Key Saat Menyimpan Reservasi
-- **Penyebab**: Nilai string kosong `""` atau `0` terkirim untuk `guest_card_id` alih-alih `null`.
-- **Solusi**: Sistem di `js/modules/reservation.js` telah memiliki fungsi konversi otomatis dari nilai kosong menjadi `null` sebelum dikirim ke database.
-
-#### 4. Selisih Kasir (Over/Short) Sangat Besar
-- **Penyebab**: Terdapat transaksi folio yang terposting tanpa menautkan `cashier_session_id` aktif.
-- **Solusi**: Pastikan kasir telah membuka shift secara resmi sebelum memposting transaksi transaksi keuangan.
-
-#### 5. Gambar KTP/Paspor Gagal Terunggah
-- **Penyebab**: Koneksi terputus atau batas RLS bucket Supabase Storage `guest_documents` menolak akses.
-- **Solusi**: Periksa kebijakan RLS pada bucket `guest_documents` di dashboard Supabase dan pastikan opsi kompresi client-side aktif.
-
----
-*Dokumen ini disusun sebagai panduan standar operasional dan teknis pengembangan sistem Hotel Property Management System (PMS).*
+**Urutan diagnosis:**
+1. Buka Console browser, catat error pertama.
+2. Jalankan `node --check`.
+3. Cocokkan tabel/kolom/RPC dengan `docs/TECH_SPEC_SUPABASE.md`.
+4. Periksa data & policy RLS di Supabase.
+5. Jika mengubah perilaku/skema, perbarui dokumen ini dan `docs/PRD.md`.

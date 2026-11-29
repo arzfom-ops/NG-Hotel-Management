@@ -7,8 +7,11 @@ Dokumentasi kanonik:
 | Dokumen | Isi |
 | --- | --- |
 | `docs/PRD.md` | Perilaku produk, peran, alur UI/UX per modul |
-| `docs/TECH_SPEC.md` | Tech stack, struktur folder, skema Supabase, konvensi ID |
-| `docs/AUDIT_REPORT.md` | Kondisi aktual, bug, dead code, prioritas perbaikan |
+| `docs/TECH_SPEC.md` | Tech stack, struktur folder, arsitektur runtime, konvensi ID |
+| `docs/TECH_SPEC_SUPABASE.md` | Skema tabel, kolom, enum, indeks, dan kontrak RPC |
+| `docs/dokumentasi.md` | Panduan operasional langkah demi langkah + alur UX |
+| `docs/AUDIT_REPORT.md` | Riwayat audit commit `e0f800e` (sebagian temuan sudah diperbaiki) |
+| `docs/PRD_HOTEL_PMS.md` | Legacy — ringkasan EN (superseded oleh `docs/PRD.md`) |
 | `AGENTS.md` | Dokumen ini — aturan eksekusi |
 
 Jika kode dan dokumen berbeda, **kode adalah kebenaran**; perbarui dokumen, jangan memaksa kode mengikuti dokumen lama.

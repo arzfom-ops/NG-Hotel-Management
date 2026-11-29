@@ -2,12 +2,12 @@
 
 | Item | Nilai |
 | --- | --- |
-| Versi | 2.0 |
-| Tanggal | 2026-11-26 |
-| Commit acuan | `e0f800e` |
-| Dokumen terkait | `docs/PRD.md`, `docs/AUDIT_REPORT.md`, `AGENTS.md` |
+| Versi | 2.1 |
+| Tanggal | 2026-11-29 |
+| Commit acuan | `d26f113` (`main`) |
+| Dokumen terkait | `docs/PRD.md`, `docs/TECH_SPEC_SUPABASE.md`, `docs/dokumentasi.md`, `docs/AUDIT_REPORT.md`, `AGENTS.md` |
 
-> **Peringatan validitas skema.** Tidak ada akses langsung ke Supabase pada sesi audit. Seluruh nama tabel dan kolom di §5 **diinferensi** dari `supabase.from()`, `select()`, payload `insert/update/upsert`, nama parameter RPC, serta dokumen lama. Kolom yang tidak dapat dipastikan ditandai *(asumsi)* atau *(fallback alias)*.
+> **Peringatan validitas skema.** Tidak ada akses langsung ke Supabase pada sesi dokumentasi. Nama tabel dan kolom di §5 **diinferensi** dari `supabase.from()`, `select()`, payload `insert/update/upsert`, nama parameter RPC, serta dokumen lama. Kolom yang tidak dapat dipastikan ditandai *(asumsi)* atau *(fallback alias)*. Detail per tabel ada di `docs/TECH_SPEC_SUPABASE.md`.
 
 ---
 
@@ -15,7 +15,7 @@
 
 | Lapisan | Teknologi | Catatan |
 | --- | --- | --- |
-| Markup | HTML5, satu file `index.html` (4.306 baris) | Semua view & modal ada di file ini |
+| Markup | HTML5, satu file `index.html` (4.316 baris) | 11 view + 37 container modal |
 | Styling | Tailwind CSS via CDN (`cdn.tailwindcss.com`) | Konfigurasi inline: `primary = #0064D2`; utility class langsung di markup |
 | Ikon | Phosphor Icons via CDN (`unpkg.com/@phosphor-icons/web`) | `<i class="ph ph-*">` |
 | Bahasa | Vanilla JavaScript ES6 Modules (`type="module"`) | Tanpa TypeScript, tanpa transpiler |
@@ -26,7 +26,7 @@
 | Hosting | Static hosting (mis. Vercel / `python -m http.server`) | Cukup serve file statis |
 | Testing | `test_guest_lifecycle.py` (Playwright, E2E) | Butuh server lokal + Supabase live |
 
-**Konsekuensi arsitektural:** semua logika berjalan di browser. Tidak ada server aplikasi sendiri; keamanan bergantung pada RLS Supabase dan pada disiplin kode klien.
+**Konsekuensi arsitektural:** semua logika berjalan di browser. Tidak ada server aplikasi sendiri; keamanan bergantung pada RLS Supabase dan disiplin kode klien.
 
 ---
 
@@ -40,30 +40,31 @@ NG-Hotel-Management/
 │   ├── config/
 │   │   └── supabase.js         # Inisialisasi client Supabase (+ window.supabaseClient)
 │   ├── utils/
+│   │   ├── dbErrors.js         # Deteksi PGRST205 + flag kapabilitas tabel opsional
 │   │   └── formatters.js       # Tanggal, currency, badge status, toast
-│   ├── services/               # Lapisan API/bisnis yang dipisah dari UI
+│   ├── services/
 │   │   ├── guestService.js     # GCF: search (RPC + fallback), get, save, apply to form
 │   │   └── ocrService.js       # OCR.space + parser KTP (dipakai reservation.js)
-│   └── modules/                # Fitur per domain
+│   └── modules/
 │       ├── frontdesk.js        # Dashboard, DataGrid, Tape Chart, Forecast, realtime
-│       ├── reservation.js      # Modal reservasi, OCR, dokumen, deposit, check-in
-│       ├── group.js            # Group booking, allotment, rooming list, split
+│       ├── reservation.js      # Modal reservasi, OCR, dokumen, deposit, check-in, split
+│       ├── group.js            # Group booking, allotment, rooming list, split, cancel
 │       ├── folio.js            # Folio pribadi/master, transaksi, transfer, checkout
 │       ├── cashier.js          # Sesi kasir, blind drop, over/short, laporan shift
-│       ├── shift.js            # Open/close shift, logbook, localStorage sesi
+│       ├── shift.js            # Open/close shift (RPC), logbook, localStorage sesi
 │       ├── night_audit.js      # Pre-audit, eksekusi audit, EOD report, riwayat
 │       ├── reports.js          # Daily financial report, DRR
 │       ├── operations.js       # Housekeeping, blok kamar, NSG, corporate, cancel
 │       ├── guestProfiles.js    # GCF master: list, editor, kontak, rate, merge
 │       └── settings.js         # 10 tab konfigurasi properti
 ├── docs/
-│   ├── PRD.md                  # (canonical) Product requirements
+│   ├── PRD.md                  # (canonical) Product requirements + UX flow
 │   ├── TECH_SPEC.md            # (canonical) Dokumen ini
-│   ├── AUDIT_REPORT.md         # (canonical) Hasil audit
-│   ├── PRD_HOTEL_PMS.md        # Legacy (superseded)
-│   ├── TECH_SPEC_SUPABASE.md   # Legacy (superseded)
-│   ├── dokumentasi.md          # Legacy (superseded)
-│   └── ai/                     # Catatan memori AI (gemini-memory.json, qwen-memory.json)
+│   ├── TECH_SPEC_SUPABASE.md   # (canonical) Skema & kontrak RPC
+│   ├── dokumentasi.md          # (canonical) Panduan operasional + UX flow
+│   ├── AUDIT_REPORT.md         # Riwayat audit commit e0f800e
+│   ├── PRD_HOTEL_PMS.md        # Legacy (ringkasan EN, superseded)
+│   └── ai/                     # Catatan memori AI
 ├── test_guest_lifecycle.py     # E2E Playwright
 ├── server.log                  # Log server statis lokal (artefak)
 └── *.png                       # Screenshot verifikasi (artefak, ±11 MB)
@@ -71,27 +72,26 @@ NG-Hotel-Management/
 
 ### 2.1 Tanggung jawab file
 
-| File | LOC | Tanggung jawab | Tabel yang disentuh | RPC |
-| --- | ---: | --- | --- | --- |
-| `js/app.js` | 1218 | Bootstrap, `initApp`, `getHotelBusinessDate`, `switchView`, `toggleMobileSidebar`, `toggleFrontdeskAccordion`, drag-select global listener, day-change detector, binding semua export ke `window` | `properties`, `system_settings` | — |
-| `js/config/supabase.js` | 9 | `createClient(SUPABASE_URL, SUPABASE_KEY)`; expose `window.supabaseClient` | — | — |
-| `js/utils/formatters.js` | 119 | `formatDateISO`, `addDays`, `parseSafeDateOnly`, `formatStayDatesCompact`, `formatCurrency`, `formatRupiah`, `getStatusBadgeHTML`, `showToast` | — | — |
-| `js/modules/frontdesk.js` | 1323 | Dashboard 4 tab, DataGrid, tape chart 14 hari, forecast 14 hari, filter, search, drag, realtime | `reservations`, `group_bookings`, `guest_card_files`, `rooms`, `room_types`, `room_blocks` | — |
-| `js/modules/reservation.js` | 3552 | Modal reservasi (2 tab, 4 kartu), GCF autofill, webcam, upload dokumen, OCR, daily rates, deposit, check-in, cancel, reg card, group split, rooming list, routing | `reservations`, `reservation_daily_rates`, `guest_card_files`, `guest_documents` (storage), `group_bookings`, `master_folios`, `folio_transactions`, `folio_routing_rules`, `invoice_settings`, `meal_plans`, `payment_methods`, `rate_plans`, `rate_plan_prices`, `room_types`, `rooms`, `segment_codes`, `corporate_profiles` | `rpc_get_available_physical_rooms`, `rpc_split_group_reservation` |
-| `js/modules/group.js` | 977 | Group booking + allotment, edit/cancel, rooming list, split modal | `group_bookings`, `group_allotments`, `reservations`, `master_folios`, `folio_transactions`, `room_blocks`, `rooms`, `room_types`, `guest_card_files`, `corporate_profiles` | `rpc_split_group_reservation` |
-| `js/modules/folio.js` | 2828 | Folio pribadi & master, charge/payment/paid-out, void, transfer, routing, checkout, print | `reservations`, `folio_transactions`, `master_folios`, `folio_routing_rules`, `extra_charges`, `payment_methods`, `group_bookings`, `rooms` | `rpc_post_folio_transaction`, `rpc_transfer_folio_transaction`, `rpc_transfer_folio_transactions`, `rpc_void_folio_transaction`, `rpc_process_checkout` |
-| `js/modules/cashier.js` | 803 | Sesi kasir aktif/terakhir, tampilan laporan, open/close state, denomination, over/short | `cashier_sessions`, `folio_transactions` | — |
-| `js/modules/shift.js` | 554 | Sesi shift + localStorage, open/close shift, ringkasan, logbook | `cashier_sessions`, `shift_logbooks` | `rpc_open_cashier_shift`, `rpc_close_cashier_shift` |
-| `js/modules/night_audit.js` | 860 | Pre-audit checklist, konfirmasi, eksekusi, EOD report, riwayat, rekonsiliasi kasir | `cashier_sessions`, `folio_transactions`, `night_audit_history` | `fn_pre_night_audit_check`, `fn_execute_night_audit` |
-| `js/modules/reports.js` | 472 | Daily financial report (modal + cetak), DRR | — (RPC) | `fn_generate_daily_financial_report`, `rpc_get_daily_revenue_report` |
-| `js/modules/operations.js` | 863 | Housekeeping, blok kamar, status kamar, NSG, corporate, cancel list + settlement | `rooms`, `room_blocks`, `reservations`, `folio_transactions`, `corporate_profiles` | — |
-| `js/modules/guestProfiles.js` | 1014 | GCF master list & tab, editor 3 tab, kontak, contract rate, merge, histori | `guest_card_files`, `guest_contacts`, `contract_rates`, `reservations`, `master_cities` | — (via `guestService`) |
-| `js/modules/settings.js` | 1776 | 10 tab konfigurasi + OCR API key | `bed_types`, `room_types`, `rooms`, `meal_plans`, `meal_plan_breakdowns`, `outlets`, `departments`, `rate_plans`, `rate_plan_prices`, `segment_codes`, `main_group_segments`, `tax_and_service`, `extra_charges`, `payment_methods`, `invoice_settings`, `system_settings` | — |
-| `js/services/guestService.js` | 289 | Kontrak data GCF: search, get detail, save (insert/update), apply ke form | `guest_card_files`, `guest_contacts`, `contract_rates` | `rpc_search_guest_cards` |
-| `js/services/ocrService.js` | 194 | `callOcrSpace()`, `parseKtpText()`, `blobToBase64()` — satu-satunya sumber logika OCR | — | — |
-| `test_guest_lifecycle.py` | 21 KB | E2E: reservasi → check-in → folio → payment → checkout | `reservations`, `folio_transactions` | beberapa |
-
-\* `guestService.js` membaca kontak dari `guest_contacts` dan rate kontrak dari `contract_rates` (tabel lama `guest_card_contacts` / `guest_card_contract_rates` terverifikasi tidak ada di DB).
+| File | LOC | Tanggung jawab | RPC |
+| --- | ---: | --- | --- |
+| `js/app.js` | 1206 | Bootstrap, `initApp`, `getHotelBusinessDate`, `switchView`, `toggleMobileSidebar`, `toggleFrontdeskAccordion`, drag-select global listener, day-change detector, binding semua export ke `window` (384 assignment) | — |
+| `js/config/supabase.js` | 9 | `createClient(SUPABASE_URL, SUPABASE_KEY)`; expose `window.supabaseClient` | — |
+| `js/utils/dbErrors.js` | 13 | `isMissingTableError`, `dbCapabilities.folioRoutingRules` | — |
+| `js/utils/formatters.js` | 119 | `formatDateISO`, `addDays`, `parseSafeDateOnly`, `formatStayDatesCompact`, `formatCurrency`, `formatRupiah`, `getStatusBadgeHTML`, `showToast` | — |
+| `js/modules/frontdesk.js` | 1327 | Dashboard 4 tab, DataGrid, tape chart 14 hari, forecast 14 hari, filter, search, drag, realtime | — |
+| `js/modules/reservation.js` | 3001 | Modal reservasi (2 tab, 4 kartu), GCF autofill, webcam, upload dokumen, OCR, daily rates, deposit, check-in, cancel, reg card, group split, rooming list, routing | `rpc_get_available_physical_rooms`, `rpc_split_group_reservation` |
+| `js/modules/group.js` | 977 | Group booking + allotment, edit/cancel, rooming list, split modal | — |
+| `js/modules/folio.js` | 2850 | Folio pribadi & master, charge/payment/paid-out, void, transfer, routing, checkout, print | `rpc_post_folio_transaction`, `rpc_transfer_folio_transaction`, `rpc_transfer_folio_transactions`, `rpc_void_folio_transaction`, `rpc_process_checkout` |
+| `js/modules/cashier.js` | 803 | Sesi kasir aktif/terakhir, tampilan laporan, open/close state, denomination, over/short | — |
+| `js/modules/shift.js` | 554 | Sesi shift + localStorage, open/close shift (RPC), ringkasan, logbook | `rpc_open_cashier_shift`, `rpc_close_cashier_shift` |
+| `js/modules/night_audit.js` | 860 | Pre-audit checklist, konfirmasi, eksekusi, EOD report, riwayat, rekonsiliasi kasir | `fn_pre_night_audit_check`, `fn_execute_night_audit` |
+| `js/modules/reports.js` | 472 | Daily financial report (modal + cetak), DRR | `fn_generate_daily_financial_report`, `rpc_get_daily_revenue_report` |
+| `js/modules/operations.js` | 863 | Housekeeping, blok kamar, status kamar, NSG, corporate, cancel list + settlement | — |
+| `js/modules/guestProfiles.js` | 1014 | GCF master list & tab, editor 3 tab, kontak, contract rate, merge, histori | — |
+| `js/modules/settings.js` | 1776 | 10 tab konfigurasi + OCR API key | — |
+| `js/services/guestService.js` | 274 | Kontrak data GCF: search, get detail, save (insert/update), apply ke form | `rpc_search_guest_cards` |
+| `js/services/ocrService.js` | 222 | `callOcrSpace()`, `parseKtpText()`, `blobToBase64()` — satu-satunya sumber logika OCR | — |
+| `test_guest_lifecycle.py` | 21 KB | E2E: reservasi → check-in → folio → payment → checkout | beberapa |
 
 ---
 
@@ -126,10 +126,11 @@ flowchart TD
     OPS --> SHF
     FD --> OPS
     RES -->|callOcrSpace / parseKtpText| OCR[services/ocrService.js]
+    FOL --> DBE[utils/dbErrors.js]
 ```
 
 Catatan penting:
-- `guestProfiles.js` → `reservation.js` hanya satu arah (impor `roomTypesCache`); `reservation.js` tidak lagi mengimpor `guestProfiles.js`.
+- `guestProfiles.js` → `reservation.js` hanya satu arah (impor `roomTypesCache`); `reservation.js` tidak mengimpor `guestProfiles.js`.
 - `ocrService.js` adalah satu-satunya sumber logika OCR dan diimpor oleh `reservation.js`.
 - Kegagalan parse satu modul (`reservation.js`) memutus seluruh graph.
 
@@ -142,7 +143,7 @@ import { openModal, ... } from './modules/reservation.js';
 window.openModal = openModal;
 ```
 
-Saat ini ada **±370 fungsi** diimpor dan di-bind (376 assignment `window.*`); hanya `webcamStream` yang tidak terpakai. Konsekuensi:
+Saat ini ada **384 assignment `window.*`** di `app.js`. Konsekuensi:
 - Menambah fungsi baru untuk dipanggil dari HTML **wajib** ditambahkan ke `app.js`.
 - Beberapa modul juga melakukan self-binding (`window.X = X`) sebagai fallback; ini menciptakan duplikasi assignment (aman, tetapi membingungkan).
 - Bila `app.js` gagal, **semua** handler inline mati.
@@ -163,21 +164,21 @@ Saat ini ada **±370 fungsi** diimpor dan di-bind (376 assignment `window.*`); h
 
 `switchView(viewName)` menyembunyikan semua container lalu menampilkan satu:
 
-| `viewName` | Container |
-| --- | --- |
-| `frontdesk` | `#frontdesk-view` |
-| `room-forecast` | `#room-forecast-view` |
-| `nsg` | `#nsg-view` |
-| `housekeeping` | `#housekeeping-view` |
-| `corporate` | `#corporate-view` |
-| `guest-profiles` | `#view-guest-profiles` |
-| `night-audit` | `#night-audit-view` |
-| `cancel-list` | `#cancel-list-view` |
-| `report-drr` | `#report-drr-view` (fallback `#drr-view`) |
-| `cashier-report` | `#cashier-report-view` |
-| `settings` | `#admin-settings-view` |
+| `viewName` | Container | Aksi tambahan |
+| --- | --- | --- |
+| `frontdesk` (default) | `#frontdesk-view` | `fetchRooms`, `fetchFrontdeskDashboard`, `renderTapeChart` |
+| `room-forecast` | `#room-forecast-view` | `getHotelBusinessDate`, `renderRoomForecast` |
+| `nsg` | `#nsg-view` | `fetchNsgList` |
+| `housekeeping` | `#housekeeping-view` | `fetchHousekeepingRooms` |
+| `corporate` | `#corporate-view` | `fetchCorporateProfiles` |
+| `guest-profiles` / `gcf` / `guest-profile` | `#view-guest-profiles` | `renderGuestProfilesTable` |
+| `night-audit` / `nightaudit` | `#night-audit-view` | `renderNightAudit` |
+| `cancel-list` | `#cancel-list-view` | `fetchCancelList` |
+| `report-drr` / `drr` / `reports` | `#report-drr-view` (fallback `#drr-view`) | `getHotelBusinessDate`, `fetchDailyRevenueReport` |
+| `cashier-report` / `cashier` / `cashier-shift` | `#cashier-report-view` | `renderCashierReportView` |
+| `settings` | `#admin-settings-view` | — |
 
-State navigasi tidak menggunakan router/hash; refresh halaman selalu kembali ke `frontdesk`.
+State navigasi tidak menggunakan router/hash; refresh halaman selalu kembali ke `frontdesk`. **Daily Reports** bukan view, melainkan modal `#modal-daily-reports`.
 
 ### 3.5 Realtime
 
@@ -193,16 +194,16 @@ Hanya satu subscription: `postgres_changes` `UPDATE` pada `public.rooms`. Callba
 
 ### 4.1 Sanitasi UUID
 
-Dua implementasi serupa:
+Tiga implementasi serupa:
 
 ```js
 // js/modules/folio.js:1
 export const sanitizeUuid = (val) =>
-  (val && typeof val === 'string' && val.trim() !== '' && val.trim() !== 'null' && val.trim() !== 'undefined'
+  (val && typeof val === "string" && val.trim() !== "" && val.trim() !== "null" && val.trim() !== "undefined"
     ? val.trim() : null);
 
 // js/modules/group.js
-const sanitizeUuid = (val) => ( ... && val.trim() !== '0' ? val.trim() : null);
+const sanitizeUuid = (val) => ( ... && val.trim() !== "0" ? val.trim() : null);
 
 // js/modules/reservation.js
 function sanitizeId(id) { /* setara */ }
@@ -227,16 +228,14 @@ if (!rpcSuccess) {
 }
 ```
 
-Diterapkan pada: post transaksi, transfer, void, checkout, pencarian GCF.
-
-**Implikasi:** aplikasi tetap bisa beroperasi tanpa RPC, tetapi kehilangan jaminan atomik/validasi server. Night audit dan open/close shift **tidak** memakai fallback (harus RPC).
+Diterapkan pada: post transaksi, transfer, void, checkout, pencarian GCF. Night audit dan open/close shift versi `shift.js` **tidak** memakai fallback (harus RPC); versi `cashier.js` memakai insert/update langsung.
 
 ### 4.3 Business date
 
 `window.currentHotelDate` adalah sumber tunggal tanggal operasional. Nilainya berasal dari `system_settings.current_hotel_date` dan di-refresh setelah night audit. Nilai ini dipakai untuk:
 - `folio_transactions.hotel_business_date`
 - filter `cashier_sessions.business_date`
-- default tanggal dashboard, DRR, dan laporan harian
+- default tanggal dashboard, tape chart, DRR, dan laporan harian
 
 ### 4.4 Penanganan error
 
@@ -246,6 +245,7 @@ Diterapkan pada: post transaksi, transfer, void, checkout, pencarian GCF.
 | Mutasi | `alert()` atau `showToast()` berisi `err.message` |
 | RPC | `console.warn` + fallback (bila ada) |
 | Query opsional (kontak/rate) | `try/catch` kosong (diam) — risiko silent failure |
+| Tabel opsional | `isMissingTableError` + `dbCapabilities` (PGRST205) |
 
 ### 4.5 Format data
 
@@ -262,62 +262,28 @@ Diterapkan pada: post transaksi, transfer, void, checkout, pencarian GCF.
 
 | Jenis | Jumlah | Daftar |
 | --- | ---: | --- |
-| Tabel | 35 | lihat §5.2 |
+| Tabel | 33 | lihat §5.2 |
 | RPC | 14 | lihat §6 |
 | Storage bucket | 1 | `guest_documents` |
 | Kunci `system_settings` | 2 | `current_hotel_date`, `ocr_space_api_key` |
 
 ### 5.2 Peta tabel & kolom
 
-Kolom dengan tanda `*` = dipakai sebagai fallback alias, keberadaannya belum pasti.
+Detail lengkap ada di `docs/TECH_SPEC_SUPABASE.md`. Ringkasan domain:
 
 #### 5.2.1 Identitas & tamu
 
 **`guest_card_files`** — master profil tamu/perusahaan/travel agent.
 
-| Kolom | Tipe (inferensi) | Catatan |
-| --- | --- | --- |
-| `id` | uuid PK | |
-| `name` | text | Nama tampil (individu/perusahaan) |
-| `full_name` | text | Diisi `saveGuestCard` |
-| `first_name`, `last_name` | text* | Ditulis GCF editor, dibaca beberapa tempat |
-| `company_name` | text* | Alias untuk profil company |
-| `card_type` | text | `Individual` / `Corporate` / `Travel Agent` |
-| `title` | text | Mr./Mrs./Ms./Dr. |
-| `id_card_type` | text | `KTP` / `Passport` |
-| `id_card_no` | text | NIK 16 digit / nomor paspor |
-| `birth_place` | text | **Kolom KTP baru** |
-| `birth_date` | date | **Kolom KTP** (tanggal lahir) — nama kolom sesuai migrasi SQL; kode masih membaca alias `birthdate` |
-| `gender` | text | **Kolom KTP baru** — `Laki-laki` / `Perempuan` |
-| `sex` | text | Ditulis GCF editor (duplikat fungsi `gender`) |
-| `address` | text | Alamat jalan |
-| `rt_rw` | text | **Kolom KTP baru** — format `000/000` |
-| `village` | text | **Kolom KTP baru** — kelurahan/desa |
-| `sub_district` | text | **Kolom KTP baru** — kecamatan |
-| `city` | text | Kabupaten/kota |
-| `province` | text | **Kolom KTP baru** — provinsi |
-| `country` | text | Default `Indonesia` |
-| `nationality` | text | Default `Indonesia` |
-| `phone`, `mobile_no` | text | |
-| `phone_number` | text* | Alias |
-| `email` | text | |
-| `occupation` | text | Hanya di GCF editor |
-| `credit_limit` | numeric | Profil company |
-| `sales_id` | text | Sales executive |
-| `contract_expired_date` | date | Profil company |
-| `discount_pct` | numeric | Diskon default |
-| `special_discount`, `discount` | numeric* | Alias fallback |
-| `comments` | text | Catatan |
-| `notes` | text* | Alias |
-| `created_at` | timestamptz | Diisi saat insert |
+Kolom kunci: `id`, `name`, `full_name`, `first_name`/`last_name`*, `company_name`*, `card_type`, `title`, `id_card_type`, `id_card_no`, `birth_place`, `birth_date` (kode masih membaca alias `birthdate`), `gender`, `sex`, `address`, `rt_rw`, `village`, `sub_district`, `city`, `province`, `country`, `nationality`, `phone`/`mobile_no`/`phone_number`*, `email`, `occupation`, `credit_limit`, `sales_id`, `contract_expired_date`, `discount_pct`, `special_discount`/`discount`*, `comments`, `notes`*, `created_at`.
 
 **`guest_contacts`** — contact person perusahaan: `id`, `guest_card_id` (FK), `name`, `department`, `function_title`, `phone`, `email`.
 
-**`contract_rates`** — rate kontrak: `id`, `guest_card_id` (FK), `room_type_id`, `price_code`, `valid_from`, `valid_to` (kolom terverifikasi via PostgREST).
+**`contract_rates`** — rate kontrak: `id`, `guest_card_id` (FK), `room_type_id`, `price_code`, `valid_from`, `valid_to`.
 
 **`guest_card_contacts`**, **`guest_card_contract_rates`** — **tidak ada di database** (terverifikasi 404 `PGRST205`); gunakan `guest_contacts` dan `contract_rates`.
 
-**`folio_routing_rules`** — dirujuk oleh fitur routing folio, tetapi **tidak ada di database** (terverifikasi 404 `PGRST205`). Kode melakukan *graceful degradation* (routing dinonaktifkan dengan notice) sampai tabel dibuat.
+**`folio_routing_rules`** — dirujuk oleh fitur routing folio, tetapi **belum terverifikasi ada**. Kode melakukan *graceful degradation* (`dbCapabilities.folioRoutingRules = false`) saat menerima `PGRST205`.
 
 **`corporate_profiles`** — `id`, `company_name`, `npwp`, `pic_name`, `billing_address`, `term_of_payment` (int, hari), `credit_limit` (numeric).
 
@@ -354,7 +320,7 @@ Kolom dengan tanda `*` = dipakai sebagai fallback alias, keberadaannya belum pas
 | `corporate_id` | uuid FK → `corporate_profiles` | |
 | `group_booking_id` | uuid FK → `group_bookings` | |
 | `group_id` | uuid* | Duplikat `group_booking_id` |
-| `parent_reservation_id` | uuid | Sengaja di-`null`-kan pada child grup |
+| `parent_reservation_id` | uuid | Di-`null`-kan pada child grup |
 | `comment` | text | |
 | `routing_type` | text | Default `NONE` |
 | `status` | text | Lihat §5.4 |
@@ -366,7 +332,7 @@ Kolom dengan tanda `*` = dipakai sebagai fallback alias, keberadaannya belum pas
 
 **`reservation_daily_rates`** — `id`, `reservation_id` FK, `stay_date` (date), `room_rate` (numeric), `meal_plan_id` (uuid). Di-*delete + insert* setiap kali reservasi disimpan.
 
-**`group_bookings`** — `id`, `group_name`, `corporate_id` FK, `contact_person` (text — dipakai menyimpan **JSON** `{check_in_date, check_out_date, status}`), `status` (`Active`/…), `folio_number`*.
+**`group_bookings`** — `id`, `group_name`, `corporate_id` FK, `contact_person` (text — JSON `{check_in_date, check_out_date, status}`), `status` (`Active`/`Cancelled`/`SPLIT`/…), `folio_number`*.
 
 **`group_allotments`** — `id`, `group_id` FK, `room_type_id` FK, `blocked_qty` (int), `agreed_rate` (numeric).
 
@@ -401,13 +367,13 @@ Kolom dengan tanda `*` = dipakai sebagai fallback alias, keberadaannya belum pas
 
 **`master_folios`** — `id`, `folio_number` (`MFOL-...`), `booking_reference`, `group_id`*.
 
-**`cashier_sessions`** — `id`, `user_id`, `user_name`, `business_date` (date), `status` (`OPEN`/`CLOSED`), `opening_float`, `opened_at`, `closed_at`, `declared_total_cash`, `petty_cash_retained`, `remittance_amount`, `system_expected_cash`, `system_net_cash`, `over_short`, `denominations_json` (jsonb).
+**`cashier_sessions`** — `id`, `user_id`, `user_name`, `shift_name`, `business_date` (date), `status` (`OPEN`/`CLOSED`), `opening_float`, `opened_at`, `closed_at`, `declared_total_cash`, `petty_cash_retained`, `remittance_amount`, `system_expected_cash`, `system_net_cash`, `over_short`, `denominations_json` (jsonb).
 
-**`shift_logbooks`** — `id`, `shift_id`, `category`, `room_number`, `message`, `is_resolved` (bool), `created_by`, `opened_at`* (dipakai untuk `order`, perlu verifikasi), `created_at`.
+**`shift_logbooks`** — `id`, `shift_id`, `category`, `room_number`, `message`, `is_resolved` (bool), `created_by`, `created_at`.
 
 **`night_audit_history`** — `id`, `business_date`, `total_revenue`, `total_occupied`, `occupancy_rate`, `executed_by`, `executed_at` (dibaca `select('*')`).
 
-**`payment_methods`** — `id`, `name`, `method_type`, `is_active` (bool).
+**`payment_methods`** — `id`, `name`, `method_type`, `type`, `is_active` (bool).
 
 **`tax_and_service`** — `id`, `type`, `name`, `percentage` (numeric).
 
@@ -439,17 +405,6 @@ Kolom dengan tanda `*` = dipakai sebagai fallback alias, keberadaannya belum pas
 | --- | --- | --- | --- |
 | `current_hotel_date` | `YYYY-MM-DD` | Night audit (RPC) | `app.getHotelBusinessDate`, `night_audit` |
 | `ocr_space_api_key` | API key OCR.space (plaintext) | `settings.handleSaveInvoiceSetting` (upsert `onConflict: 'setting_key'`) | `settings.getOcrSpaceApiKey`, `reservation.processOCRImage` |
-
-**Contoh upsert OCR key (implementasi aktual):**
-
-```js
-await supabaseClient
-  .from('system_settings')
-  .upsert(
-    { setting_key: 'ocr_space_api_key', setting_value: ocrApiKey },
-    { onConflict: 'setting_key' }
-  );
-```
 
 ### 5.3 Relasi utama
 
@@ -488,14 +443,15 @@ erDiagram
 
 | Domain | Nilai | Catatan |
 | --- | --- | --- |
-| Reservasi (pra-inap) | `Reserved`, `GUARANTEED`, `TENTATIVE`, `6PM_HOLD`, `ORAL_CONFIRM` | Filter arrival menerima semuanya |
+| Reservasi (pra-inap) | `Reserved`, `GUARANTEED`, `CONFIRMED`, `TENTATIVE`, `6PM_HOLD`, `ORAL_CONFIRM` | Filter arrival menerima semuanya |
 | Reservasi (in-house) | `Checkin`, `CHECKED_IN`, `Checked In` | Tiga ejaan |
 | Reservasi (selesai) | `Checkout`, `CHECKED_OUT`, `Checked Out` | |
 | Reservasi (batal) | `Cancelled`, `CANCELLED` | |
 | NSG | `ACTIVE`, `INACTIVE` | `INACTIVE` = Close Bill |
 | Kamar | `VC`, `VD`, `OC`, `OD`, `OOO`, `OOS`, `CLEAN`, `DIRTY` | `getStatusBadgeHTML` menormalkan |
 | Cashier session | `OPEN`, `CLOSED` | |
-| Group booking | `Active`, lain-lain | Disimpan di `status` & JSON `contact_person` |
+| Group booking | `Active`, `Cancelled`, `SPLIT` | Disimpan di `status` & JSON `contact_person` |
+| Transaksi | `CHARGE`, `PAYMENT`, `PAID_OUT` | Void ditandai `is_void` |
 
 ---
 
@@ -514,7 +470,7 @@ erDiagram
 | `rpc_transfer_folio_transaction` | `p_transaction_ids` (array), `p_target_reservation_id`, `p_target_master_folio_id` | `folio.js` | Transfer transaksi |
 | `rpc_transfer_folio_transactions` | `p_transaction_ids`, `p_target_personal_folio_id`, `p_target_master_folio_id` | `folio.js` | Transfer batch |
 | `rpc_void_folio_transaction` | `p_transaction_id`, `p_void_reason` | `folio.js` | Void dengan alasan |
-| `rpc_split_group_reservation` | `p_reservation_id` | `reservation.js`, `group.js` | Pecah reservasi grup |
+| `rpc_split_group_reservation` | `p_reservation_id` | `reservation.js` | Pecah reservasi grup |
 | `rpc_process_checkout` | `p_reservation_id` | `folio.js` | Checkout atomik |
 | `rpc_search_guest_cards` | `p_query`, `p_card_type` (+ alias `query`, `card_type`) | `guestService.js` | Pencarian GCF |
 
@@ -571,8 +527,6 @@ erDiagram
 | Footer | `resModalCreateFooter`, `resModalEditFooter`, `resSubmitBtn`, `resUpdateBtn`, `resCheckInBtn`, `resCancelBookingBtn`, `resPrintRegCardBtn`, `resGroupSplitBtn`, `resOpenFolioBtn` |
 | Routing | `res-routing-available`, `res-routing-routed` |
 
-**ID yang dicari JS tetapi TIDAK ada di HTML:** tidak ada lagi untuk modal reservasi. Daftar lengkap sisa gap ada di `docs/AUDIT_REPORT.md`.
-
 ### 8.3 Settings (`#admin-settings-view`) — ID penting
 
 | Kelompok | ID |
@@ -593,7 +547,7 @@ erDiagram
 
 **View (11):** `frontdesk-view`, `housekeeping-view`, `nsg-view`, `corporate-view`, `room-forecast-view`, `report-drr-view`, `cashier-report-view`, `cancel-list-view`, `night-audit-view`, `admin-settings-view`, `view-guest-profiles`.
 
-**Modal utama:** `reservationModal`, `webcamModal`, `folioModal`, `masterFolioModal`, `folioTransactionModal`, `transferBillModal`, `groupBookingModal`, `roomingListModal`, `groupDepositErrorModal`, `cancelDepositModal`, `nsgAccountModal`, `corporateModal`, `blockRoomModal`, `openShiftModal`, `closeShiftModal`, `shiftSummaryModal`, `shiftLogbookModal`, `modal-close-cashier-shift`, `modal-night-audit-confirm`, `modal-eod-report`, `modal-daily-reports`, `modal-guest-lookup`, `modal-gcf-editor`, `modal-gcf-history`, `modal-gcf-merge`, `bedTypeModal`, `roomCategoryModal`, `roomModal`, `mealPlanModal`, `ratePlanModal`, `taxServiceModal`, `extraChargeModal`, `paymentMethodModal`, `segmentCodeModal`, `mainGroupModal`, `departmentModal`, `outletModal`.
+**Modal utama (37 container):** `reservationModal`, `webcamModal`, `folioModal`, `masterFolioModal`, `folioTransactionModal`, `transferBillModal`, `groupBookingModal`, `roomingListModal`, `groupDepositErrorModal`, `cancelDepositModal`, `nsgAccountModal`, `corporateModal`, `blockRoomModal`, `openShiftModal`, `closeShiftModal`, `modal-close-cashier-shift`, `shiftSummaryModal`, `shiftLogbookModal`, `modal-night-audit-confirm`, `modal-eod-report`, `modal-daily-reports`, `modal-guest-lookup`, `modal-gcf-editor`, `modal-gcf-history`, `modal-gcf-merge`, `bedTypeModal`, `roomCategoryModal`, `roomModal`, `mealPlanModal`, `ratePlanModal`, `taxServiceModal`, `extraChargeModal`, `paymentMethodModal`, `segmentCodeModal`, `mainGroupModal`, `departmentModal`, `outletModal`.
 
 ---
 
@@ -640,7 +594,7 @@ python3 -m http.server 8000 &
 python3 test_guest_lifecycle.py
 ```
 
-Test ini menulis data nyata ke Supabase (membuat reservasi, posting pembayaran, checkout). Jangan dijalankan ke database produksi.
+Test ini menulis data nyata ke Supabase. Jangan dijalankan ke database produksi.
 
 ### 10.4 Konfigurasi Supabase
 
@@ -656,20 +610,23 @@ Test ini menulis data nyata ke Supabase (membuat reservasi, posting pembayaran, 
 ## 11. Batasan Teknis & Titik Rawan
 
 1. **Zero-build**: tidak ada type checking, tree-shaking, minifikasi, atau bundling. Kesalahan sintaks hanya terdeteksi saat runtime.
-2. **`index.html` monolitik**: 4.306 baris; setiap edit berisiko merusak struktur modal lain.
-3. **Binding manual ke `window`**: fungsi baru tidak otomatis tersedia untuk `onclick`.
+2. **`index.html` monolitik**: 4.316 baris; setiap edit berisiko merusak struktur modal lain.
+3. **Binding manual ke `window`**: 384 assignment; fungsi baru tidak otomatis tersedia untuk `onclick`.
 4. **Siklus impor** `reservation.js` ↔ `guestProfiles.js`.
-5. **Duplikasi logika**: OCR (2 implementasi + 1 service), kompresi gambar (blob & base64), `sanitizeUuid` (3 varian), gender (`gender` vs `sex`).
-6. **Tanpa fallback**: night audit, open/close shift, dan sebagian transfer bergantung penuh pada RPC.
-7. **Enum status tidak terpusat**: string literal tersebar di banyak file.
-8. **Realtime terbatas** pada `rooms`; perubahan reservasi/folio tidak otomatis tersinkron antar tab.
-9. **Tidak ada paginasi**: beberapa query mengambil seluruh tabel (mis. `rooms`, `guest_card_files` fallback `limit(20)`).
-10. **Artefak repo**: screenshot & `__pycache__` ikut versioned.
+5. **Duplikasi logika**: OCR sudah dikonsolidasi ke `ocrService.js`, tetapi kompresi gambar (blob & base64), `sanitizeUuid` (3 varian), dan gender (`gender` vs `sex`) masih duplikat.
+6. **Dua jalur open/close shift**: `shift.js` (RPC) vs `cashier.js` (insert/update langsung).
+7. **Tanpa fallback**: night audit dan open shift versi RPC bergantung penuh pada RPC.
+8. **Enum status tidak terpusat**: string literal tersebar di banyak file.
+9. **Realtime terbatas** pada `rooms`; perubahan reservasi/folio tidak otomatis tersinkron antar tab.
+10. **Tidak ada paginasi**: beberapa query mengambil seluruh tabel (mis. `rooms`, `guest_card_files` fallback `limit(20)`).
+11. **Artefak repo**: screenshot, `__pycache__/`, `server.log` ikut versioned.
 
 ---
 
 ## 12. Referensi Silang
 
-- Perilaku produk & alur UI: `docs/PRD.md`
-- Temuan bug & prioritas: `docs/AUDIT_REPORT.md`
+- Perilaku produk & alur UX: `docs/PRD.md`
+- Skema & kontrak RPC detail: `docs/TECH_SPEC_SUPABASE.md`
+- Panduan operasional langkah demi langkah: `docs/dokumentasi.md`
+- Riwayat temuan bug: `docs/AUDIT_REPORT.md`
 - Aturan pengembangan untuk sesi berikutnya: `AGENTS.md`
